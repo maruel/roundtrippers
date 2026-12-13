@@ -19,6 +19,10 @@ import (
 )
 
 // Retry retries a request on HTTP 429 or 5xx.
+//
+// It returns the last response with its headers and body intact, without sleeping, when the policy declines the
+// delay or when the request context would expire before the next attempt. The caller can then use
+// [ParseRetryAfter] to schedule a later request.
 type Retry struct {
 	Transport http.RoundTripper
 	// Policy determines if an HTTP request should be retried and after how much time.
@@ -47,26 +51,17 @@ func (r *Retry) RoundTrip(req *http.Request) (*http.Response, error) {
 		timeAfter = time.After
 	}
 	for try := 0; policy.ShouldRetry(ctx, start, try, err, resp); try++ {
-		if req.GetBody != nil {
-			var err2 error
-			if req.Body, err2 = req.GetBody(); err2 != nil {
-				return resp, err2
-			}
+		sleep, ok := policy.Backoff(start, try, resp)
+		if !ok {
+			return resp, err
+		}
+		// Return now when the context would expire during the sleep.
+		if deadline, ok := ctx.Deadline(); ok && sleep >= time.Until(deadline) {
+			return resp, err
 		}
 		// When retrying, close the connect to increases the odds of the retry succeeding.
 		if deep, ok := Unwrap(r.Transport).(*http.Transport); ok {
 			deep.CloseIdleConnections()
-		}
-		var sleep time.Duration
-		if resp != nil {
-			// "Retry-After" is generally sent along HTTP 429. If the server then this header, use this instead of our
-			// backoff algorithm.
-			var ok bool
-			if sleep, ok = parseRetryAfterHeader(resp.Header.Get("Retry-After")); !ok {
-				sleep = policy.Backoff(start, try)
-			}
-		} else {
-			sleep = policy.Backoff(start, try)
 		}
 		select {
 		case <-ctx.Done():
@@ -77,6 +72,11 @@ func (r *Retry) RoundTrip(req *http.Request) (*http.Response, error) {
 		if resp != nil {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
+		}
+		if req.GetBody != nil {
+			if req.Body, err = req.GetBody(); err != nil {
+				return nil, err
+			}
 		}
 		resp, err = r.Transport.RoundTrip(req)
 	}
@@ -90,15 +90,23 @@ func (r *Retry) Unwrap() http.RoundTripper {
 
 // RetryPolicy determines when Retry should retry an HTTP request.
 type RetryPolicy interface {
+	// ShouldRetry reports whether the outcome of the attempt is worth retrying.
 	ShouldRetry(ctx context.Context, start time.Time, try int, err error, resp *http.Response) bool
-	Backoff(start time.Time, try int) time.Duration
+	// Backoff returns the delay before the next attempt, or false to give up because the delay is too long. It
+	// is responsible for honoring the Retry-After header; see [ParseRetryAfter]. resp is nil when the attempt
+	// failed without a response.
+	Backoff(start time.Time, try int, resp *http.Response) (time.Duration, bool)
 }
 
-// ExponentialBackoff uses exponential backoff.
+// ExponentialBackoff uses exponential backoff, unless the server specifies a delay with Retry-After.
 type ExponentialBackoff struct {
+	// MaxTryCount is the maximum number of retries after the first attempt.
 	MaxTryCount int
+	// MaxDuration is the maximum time from the start of the first attempt to the start of the last one,
+	// including the delays requested by the server.
 	MaxDuration time.Duration
-	Exp         float64
+	// Exp is the base of the exponential delay, in seconds.
+	Exp float64
 }
 
 // DefaultRetryPolicy is a reasonable default policy.
@@ -129,9 +137,33 @@ func (e *ExponentialBackoff) ShouldRetry(ctx context.Context, start time.Time, t
 		code == 529 // Qualys non-standard code. See https://http.dev/529
 }
 
-// Backoff returns the exponential delay for the attempt.
-func (e *ExponentialBackoff) Backoff(start time.Time, try int) time.Duration {
-	return time.Duration(math.Pow(e.Exp, float64(try))) * time.Second
+// Backoff returns the delay requested by the server with Retry-After, or the exponential delay for the attempt
+// when there is none or it is zero. It returns false when the delay would exceed MaxDuration.
+func (e *ExponentialBackoff) Backoff(start time.Time, try int, resp *http.Response) (time.Duration, bool) {
+	var d time.Duration
+	if resp != nil {
+		d, _ = ParseRetryAfter(resp.Header)
+	}
+	if d == 0 {
+		d = time.Duration(math.Pow(e.Exp, float64(try))) * time.Second
+	}
+	return d, d <= e.MaxDuration-time.Since(start)
+}
+
+// ParseRetryAfter returns the delay in the Retry-After header, which is either a number of seconds or an HTTP
+// date. A date in the past is a delay of zero. It returns false when the header is missing or invalid.
+//
+// See https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after
+func ParseRetryAfter(h http.Header) (time.Duration, bool) {
+	v := h.Get("Retry-After")
+	if s, err := strconv.ParseUint(v, 10, 64); err == nil {
+		// Saturate so that a huge value does not overflow into a short or negative delay.
+		return time.Duration(min(s, uint64(math.MaxInt64/time.Second))) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(time.Until(t), 0), true
+	}
+	return 0, false
 }
 
 //
@@ -151,19 +183,6 @@ var (
 	// http2StreamError matches the error returned by net/http when a HTTP/2 stream is closed.
 	http2StreamError = regexp.MustCompile(`stream error: stream ID \d+; INTERNAL_ERROR; received from peer`)
 )
-
-func parseRetryAfterHeader(header string) (time.Duration, bool) {
-	if sleep, err := strconv.ParseInt(header, 10, 64); err == nil {
-		if sleep > 0 {
-			return time.Second * time.Duration(sleep), true
-		}
-	} else if retryTime, err := time.Parse(time.RFC1123, header); err == nil {
-		if until := time.Until(retryTime); until > 0 {
-			return until, true
-		}
-	}
-	return 0, false
-}
 
 // isNotRetriableError catch untyped errors that must not be retried.
 func isNotRetriableError(err error) bool {

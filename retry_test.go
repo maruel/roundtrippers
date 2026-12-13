@@ -7,6 +7,7 @@
 package roundtrippers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -249,7 +251,7 @@ func TestRetry_post(t *testing.T) {
 		{
 			strings.NewReader("hello"),
 			429,
-			http.Header{"Retry-After": []string{time.Now().Add(time.Second).Format(time.RFC1123)}},
+			http.Header{"Retry-After": []string{time.Now().Add(time.Second).UTC().Format(http.TimeFormat)}},
 		},
 		// This will not set GetBody because it's a custom type.
 		{&reader{"hello"}, 503, nil},
@@ -317,7 +319,127 @@ func TestRetry_Unwrap(t *testing.T) {
 	}
 }
 
+func TestRetry(t *testing.T) {
+	t.Run("RoundTrip", func(t *testing.T) {
+		data := []struct {
+			name       string
+			retryAfter string
+			timeout    time.Duration
+			wantCode   int
+			wantTries  int
+			wantSleep  time.Duration
+		}{
+			{"short", "5", 0, http.StatusOK, 2, 5 * time.Second},
+			{"exactly MaxDuration", "10", 0, http.StatusOK, 2, 10 * time.Second},
+			{"over MaxDuration", "11", 0, http.StatusTooManyRequests, 1, 0},
+			{"overflow", "9223372037", 0, http.StatusTooManyRequests, 1, 0},
+			{"zero uses backoff", "0", 0, http.StatusOK, 2, time.Second},
+			{"before deadline", "2", 3 * time.Second, http.StatusOK, 2, 2 * time.Second},
+			{"past deadline", "5", 3 * time.Second, http.StatusTooManyRequests, 1, 0},
+			{"backoff past deadline", "", 500 * time.Millisecond, http.StatusTooManyRequests, 1, 0},
+		}
+		for _, line := range data {
+			t.Run(line.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					ctx := t.Context()
+					if line.timeout != 0 {
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithTimeout(ctx, line.timeout)
+						defer cancel()
+					}
+					req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", http.NoBody)
+					if err != nil {
+						t.Fatal(err)
+					}
+					f := &rateLimitOnce{retryAfter: line.retryAfter}
+					start := time.Now()
+					resp, err := (&Retry{Transport: f}).RoundTrip(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := time.Since(start); got != line.wantSleep {
+						t.Errorf("slept %s, want %s", got, line.wantSleep)
+					}
+					if resp.StatusCode != line.wantCode {
+						t.Errorf("got status %d, want %d", resp.StatusCode, line.wantCode)
+					}
+					if f.tries != line.wantTries {
+						t.Errorf("got %d tries, want %d", f.tries, line.wantTries)
+					}
+					// The response must still be readable when giving up.
+					b, err := io.ReadAll(resp.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = resp.Body.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if got, want := string(b), http.StatusText(line.wantCode); got != want {
+						t.Errorf("got body %q, want %q", got, want)
+					}
+				})
+			})
+		}
+	})
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	// synctest starts at 2000-01-01 00:00:00 UTC.
+	t.Run("valid", func(t *testing.T) {
+		data := []struct {
+			in   string
+			want time.Duration
+		}{
+			{"0", 0},
+			{"120", 2 * time.Minute},
+			{"18446744073709551615", 9223372036 * time.Second},
+			{"Sat, 01 Jan 2000 00:01:00 GMT", time.Minute},
+			{"Saturday, 01-Jan-00 00:01:00 GMT", time.Minute},
+			{"Sat Jan  1 00:01:00 2000", time.Minute},
+			{"Fri, 31 Dec 1999 23:59:00 GMT", 0},
+		}
+		for _, line := range data {
+			t.Run(line.in, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					got, ok := ParseRetryAfter(http.Header{"Retry-After": {line.in}})
+					if !ok || got != line.want {
+						t.Fatalf("got %s, %t; want %s, true", got, ok, line.want)
+					}
+				})
+			})
+		}
+	})
+	t.Run("error", func(t *testing.T) {
+		for _, in := range []string{"", "-1", "1.5", "soon"} {
+			t.Run(in, func(t *testing.T) {
+				if got, ok := ParseRetryAfter(http.Header{"Retry-After": {in}}); ok {
+					t.Fatalf("got %s, want rejection", got)
+				}
+			})
+		}
+	})
+}
+
 //
+
+// rateLimitOnce returns HTTP 429 on the first request, then HTTP 200.
+type rateLimitOnce struct {
+	retryAfter string
+	tries      int
+}
+
+func (r *rateLimitOnce) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.tries++
+	code := http.StatusOK
+	h := http.Header{}
+	if r.tries == 1 {
+		code = http.StatusTooManyRequests
+		if r.retryAfter != "" {
+			h.Set("Retry-After", r.retryAfter)
+		}
+	}
+	return &http.Response{StatusCode: code, Header: h, Body: io.NopCloser(strings.NewReader(http.StatusText(code))), Request: req}, nil
+}
 
 type reader struct {
 	s string
