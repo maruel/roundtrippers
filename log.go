@@ -19,6 +19,8 @@ import (
 // Log is a http.RoundTripper that logs each request and response via slog.
 // It defaults to slog.LevelInfo level unless an error is returned from the
 // roundtripper, then the final log is logged at error level.
+//
+// It redacts the password in the URL, but not secrets in the query string.
 type Log struct {
 	Transport           http.RoundTripper
 	Logger              *slog.Logger
@@ -36,7 +38,7 @@ func (l *Log) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("roundtrippers.Log requires roundtrippers.RequestID")
 	}
 	ll := l.Logger.With("id", rid, "dur", elapsedTimeValue{start: time.Now()})
-	ll.Log(ctx, l.Level, "http", "url", req.URL.String(), "method", req.Method, "Content-Encoding", req.Header.Get("Content-Encoding"))
+	ll.Log(ctx, l.Level, "http", "url", req.URL.Redacted(), "method", req.Method, "Content-Encoding", req.Header.Get("Content-Encoding"))
 	resp, err := l.Transport.RoundTrip(req)
 	if err != nil {
 		ll.ErrorContext(ctx, "http", "err", err)

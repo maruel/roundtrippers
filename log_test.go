@@ -7,6 +7,8 @@
 package roundtrippers_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -19,6 +21,16 @@ import (
 
 func TestLog(t *testing.T) {
 	t.Run("RoundTrip", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
+			t.Run("redacts password", func(t *testing.T) {
+				var buf bytes.Buffer
+				logRequest(t, slog.NewJSONHandler(&buf, nil), &redirects{}, "http://user:hunter2@example.com/")
+				if got, want := decodeLogs(t, &buf)[0]["url"], "http://user:xxxxx@example.com/"; got != want {
+					t.Fatalf("got url %q, want %q", got, want)
+				}
+			})
+		})
+
 		t.Run("error", func(t *testing.T) {
 			t.Run("bad_url", func(t *testing.T) {
 				c := http.Client{Transport: &roundtrippers.RequestID{Transport: &roundtrippers.Log{Transport: http.DefaultTransport, Logger: slog.New(slog.DiscardHandler)}}}
@@ -91,4 +103,35 @@ func TestLog(t *testing.T) {
 			t.Fatal("unexpected")
 		}
 	})
+}
+
+//
+
+// logRequest sends a GET request through Log and closes the response.
+func logRequest(t *testing.T, h slog.Handler, rt http.RoundTripper, url string) {
+	c := http.Client{Transport: &roundtrippers.RequestID{Transport: &roundtrippers.Log{Transport: rt, Logger: slog.New(h)}}}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// decodeLogs decodes the records written by slog.JSONHandler.
+func decodeLogs(t *testing.T, r io.Reader) []map[string]any {
+	var out []map[string]any
+	for d := json.NewDecoder(r); d.More(); {
+		var m map[string]any
+		if err := d.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
 }
