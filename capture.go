@@ -24,6 +24,9 @@ type Record struct {
 }
 
 // Capture is a http.RoundTripper that records each request.
+//
+// It sends the [Record] when the response body is closed. It sends it immediately, without a body, for a failed
+// request or a protocol upgrade.
 type Capture struct {
 	Transport http.RoundTripper
 	C         chan<- Record
@@ -45,6 +48,12 @@ func (c *Capture) RoundTrip(req *http.Request) (*http.Response, error) {
 		// Make a copy of the response.
 		resp2 := &http.Response{}
 		*resp2 = *resp
+		if resp.StatusCode == http.StatusSwitchingProtocols {
+			// The body is the connection, which the caller also writes to. Do not hide that.
+			resp2.Body = http.NoBody
+			c.C <- Record{Request: req, Response: resp2, Err: err}
+			return resp, err
+		}
 		resp.Body = &captureBody{
 			body:    resp.Body,
 			req:     req,

@@ -20,7 +20,8 @@ import (
 // It defaults to slog.LevelInfo level unless an error is returned from the
 // roundtripper, then the final log is logged at error level.
 //
-// It redacts the password in the URL, but not secrets in the query string.
+// It redacts the password in the URL, but not secrets in the query string. It does not log the traffic that
+// follows a protocol upgrade.
 type Log struct {
 	Transport           http.RoundTripper
 	Logger              *slog.Logger
@@ -48,13 +49,16 @@ func (l *Log) RoundTrip(req *http.Request) (*http.Response, error) {
 		cl := resp.Header.Get("Content-Length")
 		ct := resp.Header.Get("Content-Type")
 		ll.Log(ctx, l.Level, "http", "dur", time.Since(start), "status", resp.StatusCode, "Content-Encoding", ce, "Content-Length", cl, "Content-Type", ct)
-		resp.Body = &logBody{
-			body:                resp.Body,
-			ctx:                 ctx,
-			l:                   ll,
-			start:               start,
-			level:               l.Level,
-			includeResponseBody: l.IncludeResponseBody,
+		// The body of a protocol upgrade is the connection, which the caller also writes to. Do not hide that.
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			resp.Body = &logBody{
+				body:                resp.Body,
+				ctx:                 ctx,
+				l:                   ll,
+				start:               start,
+				level:               l.Level,
+				includeResponseBody: l.IncludeResponseBody,
+			}
 		}
 	}
 	return resp, err
