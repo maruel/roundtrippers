@@ -23,7 +23,7 @@ http.Client.
   headers to all requests, e.g. `User-Agent` or `Authorization`. It is very
   useful when recording with
   [go-vcr](https://pkg.go.dev/gopkg.in/dnaeon/go-vcr.v4/pkg/recorder) and you
-  don't want the `Authorization` bearer to be in the replay.
+  don't want the `Authorization` bearer to be in the replay. Headers are not sent to another domain on redirect.
 - 🗒 [RequestID](https://pkg.go.dev/github.com/maruel/roundtrippers#RequestID)
   adds a unique `X-Request-ID` to every request for logging and client-server
   side tracking.

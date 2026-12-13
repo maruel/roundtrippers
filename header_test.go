@@ -7,7 +7,10 @@
 package roundtrippers_test
 
 import (
+	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/maruel/roundtrippers"
@@ -19,4 +22,73 @@ func TestHeader_Unwrap(t *testing.T) {
 	if !ok || u.Unwrap() != http.DefaultTransport {
 		t.Fatal("unexpected")
 	}
+}
+
+func TestHeader(t *testing.T) {
+	t.Run("RoundTrip", func(t *testing.T) {
+		data := []struct {
+			name             string
+			urls             []string
+			allowCrossDomain bool
+			want             []string
+		}{
+			{"same host", []string{"http://a.com/1", "https://A.com:8443/2"}, false, []string{"secret", "secret"}},
+			{"subdomain", []string{"https://a.com/", "https://b.a.com/"}, false, []string{"secret", "secret"}},
+			{"parent domain", []string{"https://b.a.com/", "https://a.com/"}, false, []string{"secret", ""}},
+			{"other domain", []string{"https://a.com/", "https://b.com/"}, false, []string{"secret", ""}},
+			{"suffix without dot", []string{"https://a.com/", "https://ba.com/"}, false, []string{"secret", ""}},
+			{"and back", []string{"https://a.com/", "https://b.com/", "https://a.com/2"}, false, []string{"secret", "", ""}},
+			{"allowed", []string{"https://a.com/", "https://b.com/"}, true, []string{"secret", "secret"}},
+		}
+		for _, line := range data {
+			t.Run(line.name, func(t *testing.T) {
+				r := &redirects{urls: line.urls[1:]}
+				c := http.Client{Transport: &roundtrippers.Header{
+					Transport:        r,
+					Header:           http.Header{"Private-Token": {"secret"}, "X-Removed": nil},
+					AllowCrossDomain: line.allowCrossDomain,
+				}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, line.urls[0], http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("X-Removed", "value")
+				resp, err := c.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = resp.Body.Close(); err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, h := range r.got {
+					got = append(got, h.Get("Private-Token"))
+					if h.Get("X-Removed") != "" {
+						t.Error("X-Removed was sent")
+					}
+				}
+				if !slices.Equal(got, line.want) {
+					t.Fatalf("got tokens %q, want %q", got, line.want)
+				}
+			})
+		}
+	})
+}
+
+//
+
+// redirects to each of urls in turn, then returns HTTP 200. It records the headers it receives.
+type redirects struct {
+	urls []string
+	got  []http.Header
+}
+
+func (r *redirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.got = append(r.got, req.Header)
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}
+	if i := len(r.got) - 1; i < len(r.urls) {
+		resp.StatusCode = http.StatusFound
+		resp.Header.Set("Location", r.urls[i])
+	}
+	return resp, nil
 }
