@@ -28,13 +28,24 @@ func Unwrap(rt http.RoundTripper) http.RoundTripper {
 	return rt
 }
 
+// closeBody closes the request body. http.RoundTripper requires it even when the request is not sent.
+func closeBody(req *http.Request) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+}
+
 // cloneRequestWithBody clones the request and ensures the http.Request has a GetBody if Body is set.
 func cloneRequestWithBody(req *http.Request) (*http.Request, error) {
 	req2 := req.Clone(req.Context())
 	// See https://github.com/golang/go/issues/73439
 	req2.GetBody = req.GetBody
 	if req.Body != nil && req.Body != http.NoBody && req2.GetBody == nil {
-		in, err := io.ReadAll(req2.Body)
+		in, err := io.ReadAll(req.Body)
+		// The transport only sees the copy, so close the original.
+		if err2 := req.Body.Close(); err == nil {
+			err = err2
+		}
 		if err != nil {
 			return nil, err
 		}

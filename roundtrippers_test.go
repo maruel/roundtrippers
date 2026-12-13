@@ -7,9 +7,12 @@
 package roundtrippers_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/maruel/roundtrippers"
@@ -44,9 +47,93 @@ func TestRoundTripper(t *testing.T) {
 			t.Fatalf("got record %+v, want a 101 response without a body", r.Response)
 		}
 	})
+
+	t.Run("closes the request body", func(t *testing.T) {
+		post := func(ctx context.Context, t *testing.T, rt http.RoundTripper) error {
+			body := &closeSpy{Reader: strings.NewReader("hello")}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.com", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := rt.RoundTrip(req)
+			if resp != nil {
+				if err := resp.Body.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+			if !body.closed.Load() {
+				t.Error("the request body was not closed")
+			}
+			return err
+		}
+
+		t.Run("valid", func(t *testing.T) {
+			for name, rt := range wrapAll(&sinkTransport{}, make(chan roundtrippers.Record, 1)) {
+				t.Run(name, func(t *testing.T) {
+					if err := post(t.Context(), t, rt); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+		})
+
+		t.Run("error", func(t *testing.T) {
+			s := &sinkTransport{}
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			throttle := &roundtrippers.Throttle{Transport: s, QPS: 1}
+			if err := post(t.Context(), t, throttle); err != nil {
+				t.Fatal(err)
+			}
+			data := []struct {
+				name string
+				ctx  context.Context
+				rt   http.RoundTripper
+			}{
+				{"Log without request ID", t.Context(), &roundtrippers.Log{Transport: s}},
+				{"PostCompressed without encoding", t.Context(), &roundtrippers.PostCompressed{Transport: s}},
+				{"PostCompressed with invalid encoding", t.Context(), &roundtrippers.PostCompressed{Transport: s, Encoding: "invalid"}},
+				{"Throttle canceled", canceled, throttle},
+			}
+			for _, line := range data {
+				t.Run(line.name, func(t *testing.T) {
+					if err := post(line.ctx, t, line.rt); err == nil {
+						t.Fatal("expected an error")
+					}
+				})
+			}
+		})
+	})
 }
 
 //
+
+// sinkTransport reads and closes the request body, then returns HTTP 200.
+type sinkTransport struct{}
+
+func (*sinkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		if _, err := io.Copy(io.Discard, req.Body); err != nil {
+			return nil, err
+		}
+		if err := req.Body.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+}
+
+// closeSpy is a request body that records that it was closed.
+type closeSpy struct {
+	io.Reader
+
+	closed atomic.Bool
+}
+
+func (c *closeSpy) Close() error {
+	c.closed.Store(true)
+	return nil
+}
 
 // wrapAll wraps rt with each of the transports.
 func wrapAll(rt http.RoundTripper, c chan<- roundtrippers.Record) map[string]http.RoundTripper {

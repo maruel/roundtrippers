@@ -39,6 +39,7 @@ type Throttle struct {
 func (t *Throttle) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.QPS > 0 {
 		if err := t.wait(req.Context()); err != nil {
+			closeBody(req)
 			return nil, err
 		}
 	}

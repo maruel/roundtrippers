@@ -144,7 +144,9 @@ func (p *PostCompressed) getCompressedBody(oldBody io.ReadCloser) (io.ReadCloser
 		}()
 		return r, nil
 	case "":
+		_ = oldBody.Close()
 		return nil, errors.New("do not use PostCompressed without Encoding")
 	}
+	_ = oldBody.Close()
 	return nil, fmt.Errorf("invalid Encoding value: %q", p.Encoding)
 }

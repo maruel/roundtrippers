@@ -36,6 +36,7 @@ func (l *Log) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	rid := req.Header.Get("X-Request-ID")
 	if rid == "" {
+		closeBody(req)
 		return nil, errors.New("roundtrippers.Log requires roundtrippers.RequestID")
 	}
 	start := time.Now()
