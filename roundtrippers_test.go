@@ -7,6 +7,7 @@
 package roundtrippers_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -46,6 +47,44 @@ func TestRoundTripper(t *testing.T) {
 		if r := <-c; r.Response.StatusCode != http.StatusSwitchingProtocols || r.Response.Body != http.NoBody {
 			t.Fatalf("got record %+v, want a 101 response without a body", r.Response)
 		}
+	})
+
+	t.Run("response body closed twice", func(t *testing.T) {
+		closeTwice := func(t *testing.T, rt http.RoundTripper) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com", http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := (&http.Client{Transport: rt}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := resp.Body.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		t.Run("Capture", func(t *testing.T) {
+			c := make(chan roundtrippers.Record, 2)
+			closeTwice(t, &roundtrippers.Capture{Transport: &sinkTransport{}, C: c})
+			if len(c) != 1 {
+				t.Fatalf("got %d records, want 1", len(c))
+			}
+		})
+
+		t.Run("Log", func(t *testing.T) {
+			var buf bytes.Buffer
+			closeTwice(t, &roundtrippers.RequestID{Transport: &roundtrippers.Log{
+				Transport: &sinkTransport{},
+				Logger:    slog.New(slog.NewJSONHandler(&buf, nil)),
+			}})
+			// The request, the response and the closed body.
+			if got := len(decodeLogs(t, &buf)); got != 3 {
+				t.Fatalf("got %d records, want 3", got)
+			}
+		})
 	})
 
 	t.Run("closes the request body", func(t *testing.T) {

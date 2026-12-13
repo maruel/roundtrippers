@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -81,6 +82,9 @@ type logBody struct {
 	content             bytes.Buffer
 	responseSize        int64
 	err                 error
+
+	once     sync.Once
+	closeErr error
 }
 
 func (l *logBody) Read(p []byte) (int, error) {
@@ -98,19 +102,22 @@ func (l *logBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Close logs the final record once. Closing a response body more than once is common.
 func (l *logBody) Close() error {
-	err := l.body.Close()
-	if err != nil && l.err == nil {
-		l.err = err
-	}
-	level := l.level
-	if l.err != nil {
-		level = slog.LevelError
-	}
-	if l.includeResponseBody {
-		l.l.Log(l.ctx, level, "http", "dur", time.Since(l.start), "body", l.content.String(), "err", l.err)
-	} else {
-		l.l.Log(l.ctx, level, "http", "dur", time.Since(l.start), "size", l.responseSize, "err", l.err)
-	}
-	return err
+	l.once.Do(func() {
+		l.closeErr = l.body.Close()
+		if l.closeErr != nil && l.err == nil {
+			l.err = l.closeErr
+		}
+		level := l.level
+		if l.err != nil {
+			level = slog.LevelError
+		}
+		if l.includeResponseBody {
+			l.l.Log(l.ctx, level, "http", "dur", time.Since(l.start), "body", l.content.String(), "err", l.err)
+		} else {
+			l.l.Log(l.ctx, level, "http", "dur", time.Since(l.start), "size", l.responseSize, "err", l.err)
+		}
+	})
+	return l.closeErr
 }

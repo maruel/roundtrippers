@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"sync"
 )
 
 // Record is a captured HTTP request and response by the Capture http.RoundTripper.
@@ -80,6 +81,9 @@ type captureBody struct {
 	c       chan<- Record
 	content *bytes.Buffer
 	err     error
+
+	once     sync.Once
+	closeErr error
 }
 
 func (c *captureBody) Read(p []byte) (int, error) {
@@ -91,10 +95,13 @@ func (c *captureBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Close sends the record once. Closing a response body more than once is common.
 func (c *captureBody) Close() error {
-	err := c.body.Close()
-	c.resp.Body = io.NopCloser(c.content)
-	// The Request object in the Response may be different from what we saved.
-	c.c <- Record{Request: c.req, Response: c.resp, Err: c.err}
-	return err
+	c.once.Do(func() {
+		c.closeErr = c.body.Close()
+		c.resp.Body = io.NopCloser(c.content)
+		// The Request object in the Response may be different from what we saved.
+		c.c <- Record{Request: c.req, Response: c.resp, Err: c.err}
+	})
+	return c.closeErr
 }
