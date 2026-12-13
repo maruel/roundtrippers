@@ -12,8 +12,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/maruel/roundtrippers"
@@ -188,4 +190,72 @@ func TestThrottle_RoundTrip_ContextCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timeout")
 	}
+}
+
+func TestThrottle(t *testing.T) {
+	t.Run("RoundTrip", func(t *testing.T) {
+		send := func(ctx context.Context, rt http.RoundTripper) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", http.NoBody)
+			if err != nil {
+				return err
+			}
+			resp, err := rt.RoundTrip(req)
+			if err != nil {
+				return err
+			}
+			return resp.Body.Close()
+		}
+
+		t.Run("concurrent", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				th := &roundtrippers.Throttle{Transport: &redirects{}, QPS: 1}
+				start := time.Now()
+				var mu sync.Mutex
+				var got []time.Duration
+				var wg sync.WaitGroup
+				for range 4 {
+					wg.Go(func() {
+						if err := send(t.Context(), th); err != nil {
+							t.Error(err)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						got = append(got, time.Since(start))
+					})
+				}
+				wg.Wait()
+				if want := []time.Duration{0, time.Second, 2 * time.Second, 3 * time.Second}; !slices.Equal(got, want) {
+					t.Fatalf("sent at %s, want %s", got, want)
+				}
+			})
+		})
+
+		t.Run("canceled requests free their slot", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				th := &roundtrippers.Throttle{Transport: &redirects{}, QPS: 1}
+				if err := send(t.Context(), th); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				var wg sync.WaitGroup
+				for range 10 {
+					wg.Go(func() {
+						if err := send(ctx, th); !errors.Is(err, context.Canceled) {
+							t.Errorf("got error %v, want %v", err, context.Canceled)
+						}
+					})
+				}
+				synctest.Wait()
+				cancel()
+				wg.Wait()
+				start := time.Now()
+				if err := send(t.Context(), th); err != nil {
+					t.Fatal(err)
+				}
+				if got := time.Since(start); got != time.Second {
+					t.Fatalf("waited %s, want 1s", got)
+				}
+			})
+		})
+	})
 }

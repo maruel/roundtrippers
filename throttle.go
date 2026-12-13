@@ -7,6 +7,7 @@
 package roundtrippers
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -26,38 +27,19 @@ type Throttle struct {
 	// TimeAfter can be hooked for unit tests to disable sleeping. It defaults to time.After().
 	TimeAfter func(d time.Duration) <-chan time.Time
 
-	mu          sync.Mutex
+	once sync.Once
+	// turn holds one token. The request that takes it owns lastRequest and is the only one sleeping.
+	turn        chan struct{}
 	lastRequest time.Time
 }
 
 // RoundTrip waits for the next request slot, then delegates to Transport.
+//
+// A request canceled while it waits does not use a slot.
 func (t *Throttle) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.QPS <= 0 {
-		return t.Transport.RoundTrip(req)
-	}
-	var sleep time.Duration
-	window := time.Duration(float64(time.Second) / t.QPS)
-
-	t.mu.Lock()
-	now := time.Now()
-	if !t.lastRequest.IsZero() {
-		if elapsed := now.Sub(t.lastRequest); elapsed < window {
-			sleep = window - elapsed
-		}
-	}
-	t.lastRequest = now.Add(sleep)
-	t.mu.Unlock()
-
-	if sleep > 0 {
-		ctx := req.Context()
-		timeAfter := t.TimeAfter
-		if timeAfter == nil {
-			timeAfter = time.After
-		}
-		select {
-		case <-timeAfter(sleep):
-		case <-ctx.Done():
-			return nil, ctx.Err()
+	if t.QPS > 0 {
+		if err := t.wait(req.Context()); err != nil {
+			return nil, err
 		}
 	}
 	return t.Transport.RoundTrip(req)
@@ -65,4 +47,36 @@ func (t *Throttle) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (t *Throttle) Unwrap() http.RoundTripper {
 	return t.Transport
+}
+
+//
+
+// wait blocks until the next request slot and consumes it, unless ctx is done first.
+func (t *Throttle) wait(ctx context.Context) error {
+	t.once.Do(func() { t.turn = make(chan struct{}, 1) })
+	select {
+	case t.turn <- struct{}{}:
+		defer func() { <-t.turn }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	now := time.Now()
+	next := now
+	if !t.lastRequest.IsZero() {
+		next = t.lastRequest.Add(time.Duration(float64(time.Second) / t.QPS))
+	}
+	if sleep := next.Sub(now); sleep > 0 {
+		timeAfter := t.TimeAfter
+		if timeAfter == nil {
+			timeAfter = time.After
+		}
+		select {
+		case <-timeAfter(sleep):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		now = next
+	}
+	t.lastRequest = now
+	return nil
 }

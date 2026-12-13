@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/maruel/roundtrippers"
@@ -80,10 +81,14 @@ func TestHeader(t *testing.T) {
 // redirects to each of urls in turn, then returns HTTP 200. It records the headers it receives.
 type redirects struct {
 	urls []string
-	got  []http.Header
+
+	mu  sync.Mutex
+	got []http.Header
 }
 
 func (r *redirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.got = append(r.got, req.Header)
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}
 	if i := len(r.got) - 1; i < len(r.urls) {
