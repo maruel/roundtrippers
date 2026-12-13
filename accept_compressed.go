@@ -32,22 +32,25 @@ func (a *AcceptCompressed) RoundTrip(req *http.Request) (*http.Response, error) 
 	req = req.Clone(req.Context())
 	req.Header.Set("Accept-Encoding", "zstd, br, gzip")
 	resp, err := a.Transport.RoundTrip(req)
-	if resp != nil {
+	// The headers of a response without a body describe the body that GET would return. Keep them, like stdlib.
+	if resp != nil && hasBody(req, resp) {
 		// TODO: Handle "Content-Length" the same way stdlib does.
 		switch ce := resp.Header.Get("Content-Encoding"); ce {
 		case "br":
-			resp.Body = &body{r: brotli.NewReader(resp.Body), c: []io.Closer{resp.Body}}
+			src := &countReader{r: resp.Body}
+			resp.Body = &body{r: &brotliReader{r: brotli.NewReader(src), src: src}, c: []io.Closer{resp.Body}}
 			resp.Header.Del("Content-Encoding")
 			resp.Header.Del("Content-Length")
 			resp.ContentLength = -1
 			resp.Uncompressed = true
 		case "gzip":
-			gz, err2 := gzip.NewReader(resp.Body)
-			if err2 != nil {
+			// io.EOF means that the body is empty. The length is not known in advance when it is chunked.
+			if gz, err2 := gzip.NewReader(resp.Body); err2 == nil {
+				resp.Body = &body{r: gz, c: []io.Closer{resp.Body, gz}}
+			} else if !errors.Is(err2, io.EOF) {
 				_ = resp.Body.Close()
 				return nil, errors.Join(err2, err)
 			}
-			resp.Body = &body{r: gz, c: []io.Closer{resp.Body, gz}}
 			resp.Header.Del("Content-Encoding")
 			resp.Header.Del("Content-Length")
 			resp.ContentLength = -1
@@ -77,6 +80,38 @@ func (a *AcceptCompressed) Unwrap() http.RoundTripper {
 }
 
 //
+
+// hasBody reports whether the response can have a body.
+func hasBody(req *http.Request, resp *http.Response) bool {
+	return req.Method != http.MethodHead && resp.ContentLength != 0 && resp.StatusCode >= 200 &&
+		resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified
+}
+
+// brotliReader accepts an empty source as an empty body, like gzip and zstd.
+type brotliReader struct {
+	r   *brotli.Reader
+	src *countReader
+}
+
+func (b *brotliReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if errors.Is(err, io.ErrUnexpectedEOF) && b.src.n == 0 {
+		err = io.EOF
+	}
+	return n, err
+}
+
+// countReader counts the bytes read.
+type countReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
 
 type adapter struct {
 	zs *zstd.Decoder

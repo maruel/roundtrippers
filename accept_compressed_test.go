@@ -132,3 +132,61 @@ func TestAcceptCompressed_Unwrap(t *testing.T) {
 		t.Fatal("unexpected")
 	}
 }
+
+func TestAcceptCompressed(t *testing.T) {
+	t.Run("RoundTrip", func(t *testing.T) {
+		t.Run("no body", func(t *testing.T) {
+			data := []struct {
+				name         string
+				method       string
+				code         int
+				flush        bool
+				wantEncoding bool
+			}{
+				{"HEAD", http.MethodHead, http.StatusOK, false, true},
+				{"204", http.MethodGet, http.StatusNoContent, false, true},
+				{"304", http.MethodGet, http.StatusNotModified, false, true},
+				{"empty", http.MethodGet, http.StatusOK, false, true},
+				{"empty chunked", http.MethodGet, http.StatusOK, true, false},
+			}
+			for _, encoding := range []string{"gzip", "br", "zstd"} {
+				for _, line := range data {
+					t.Run(encoding+" "+line.name, func(t *testing.T) {
+						ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							w.Header().Set("Content-Encoding", encoding)
+							w.WriteHeader(line.code)
+							if line.flush {
+								if err := http.NewResponseController(w).Flush(); err != nil {
+									t.Error(err)
+								}
+							}
+						}))
+						defer ts.Close()
+						c := http.Client{Transport: &roundtrippers.AcceptCompressed{Transport: http.DefaultTransport}}
+						req, err := http.NewRequestWithContext(t.Context(), line.method, ts.URL, http.NoBody)
+						if err != nil {
+							t.Fatal(err)
+						}
+						resp, err := c.Do(req)
+						if err != nil {
+							t.Fatal(err)
+						}
+						b, err := io.ReadAll(resp.Body)
+						if err != nil {
+							t.Error(err)
+						}
+						if err = resp.Body.Close(); err != nil {
+							t.Error(err)
+						}
+						if len(b) != 0 {
+							t.Errorf("got body %q, want none", b)
+						}
+						if got := resp.Header.Get("Content-Encoding") != ""; got != line.wantEncoding {
+							t.Errorf("Content-Encoding kept = %t, want %t", got, line.wantEncoding)
+						}
+					})
+				}
+			}
+		})
+	})
+}
