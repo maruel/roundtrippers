@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/maruel/roundtrippers"
 )
@@ -28,6 +30,25 @@ func TestLog(t *testing.T) {
 				if got, want := decodeLogs(t, &buf)[0]["url"], "http://user:xxxxx@example.com/"; got != want {
 					t.Fatalf("got url %q, want %q", got, want)
 				}
+			})
+
+			t.Run("duration", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					// The second request waits for its slot.
+					th := &roundtrippers.Throttle{Transport: &redirects{}, QPS: 0.5}
+					logRequest(t, slog.DiscardHandler, th, "http://example.com/")
+					var buf bytes.Buffer
+					logRequest(t, slog.NewJSONHandler(&buf, nil), th, "http://example.com/")
+					logs := decodeLogs(t, &buf)
+					if len(logs) != 3 {
+						t.Fatalf("got %d records, want 3", len(logs))
+					}
+					for i, want := range []any{nil, float64(2 * time.Second), float64(2 * time.Second)} {
+						if got := logs[i]["dur"]; got != want {
+							t.Errorf("record %d: got dur %v, want %v", i, got, want)
+						}
+					}
+				})
 			})
 		})
 

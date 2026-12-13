@@ -37,20 +37,22 @@ func (l *Log) RoundTrip(req *http.Request) (*http.Response, error) {
 	if rid == "" {
 		return nil, errors.New("roundtrippers.Log requires roundtrippers.RequestID")
 	}
-	ll := l.Logger.With("id", rid, "dur", elapsedTimeValue{start: time.Now()})
+	start := time.Now()
+	ll := l.Logger.With("id", rid)
 	ll.Log(ctx, l.Level, "http", "url", req.URL.Redacted(), "method", req.Method, "Content-Encoding", req.Header.Get("Content-Encoding"))
 	resp, err := l.Transport.RoundTrip(req)
 	if err != nil {
-		ll.ErrorContext(ctx, "http", "err", err)
+		ll.ErrorContext(ctx, "http", "dur", time.Since(start), "err", err)
 	} else {
 		ce := resp.Header.Get("Content-Encoding")
 		cl := resp.Header.Get("Content-Length")
 		ct := resp.Header.Get("Content-Type")
-		ll.Log(ctx, l.Level, "http", "status", resp.StatusCode, "Content-Encoding", ce, "Content-Length", cl, "Content-Type", ct)
+		ll.Log(ctx, l.Level, "http", "dur", time.Since(start), "status", resp.StatusCode, "Content-Encoding", ce, "Content-Length", cl, "Content-Type", ct)
 		resp.Body = &logBody{
 			body:                resp.Body,
 			ctx:                 ctx,
 			l:                   ll,
+			start:               start,
 			level:               l.Level,
 			includeResponseBody: l.IncludeResponseBody,
 		}
@@ -68,6 +70,7 @@ type logBody struct {
 	body                io.ReadCloser
 	ctx                 context.Context
 	l                   *slog.Logger
+	start               time.Time
 	level               slog.Level
 	includeResponseBody bool
 	content             bytes.Buffer
@@ -100,17 +103,9 @@ func (l *logBody) Close() error {
 		level = slog.LevelError
 	}
 	if l.includeResponseBody {
-		l.l.Log(l.ctx, level, "http", "body", l.content.String(), "err", l.err)
+		l.l.Log(l.ctx, level, "http", "dur", time.Since(l.start), "body", l.content.String(), "err", l.err)
 	} else {
-		l.l.Log(l.ctx, level, "http", "size", l.responseSize, "err", l.err)
+		l.l.Log(l.ctx, level, "http", "dur", time.Since(l.start), "size", l.responseSize, "err", l.err)
 	}
 	return err
-}
-
-type elapsedTimeValue struct {
-	start time.Time
-}
-
-func (v elapsedTimeValue) LogValue() slog.Value {
-	return slog.DurationValue(time.Since(v.start))
 }
