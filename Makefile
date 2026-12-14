@@ -17,6 +17,7 @@ custom-gcl:
 	go tool golangci-lint custom --version "$$version" && echo "$$want" > .custom-gcl.sha
 
 verify: custom-gcl
+	@go tool release check
 	@go mod tidy -diff
 	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 	@./custom-gcl run --show-stats=false ./...

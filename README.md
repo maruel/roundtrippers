@@ -36,7 +36,7 @@ http.Client.
 
 ## Development
 
-Go 1.26.0 or later is required.
+Go 1.27.3 or later is required.
 
 - `make fix` applies lint and formatting fixes.
 - `make test` runs the tests.
