@@ -11,7 +11,9 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,6 +98,22 @@ func TestRoundTripper(t *testing.T) {
 		})
 	})
 
+	t.Run("CloseIdleConnections", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range slices.Sorted(maps.Keys(wrapAll(nil, nil))) {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				s := &idleSpy{}
+				// unwrapOnly stands for a third party transport.
+				c := http.Client{Transport: wrapAll(&unwrapOnly{s}, nil)[name]}
+				c.CloseIdleConnections()
+				if s.closed != 1 {
+					t.Fatalf("closed idle connections %d times, want 1", s.closed)
+				}
+			})
+		}
+	})
+
 	t.Run("closes the request body", func(t *testing.T) {
 		t.Parallel()
 		post := func(ctx context.Context, t *testing.T, rt http.RoundTripper) error {
@@ -174,6 +192,30 @@ func (*sinkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+}
+
+// idleSpy counts the calls to CloseIdleConnections.
+type idleSpy struct {
+	sinkTransport
+
+	closed int
+}
+
+func (i *idleSpy) CloseIdleConnections() {
+	i.closed++
+}
+
+// unwrapOnly implements Unwrapper but not CloseIdleConnections.
+type unwrapOnly struct {
+	rt http.RoundTripper
+}
+
+func (u *unwrapOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	return u.rt.RoundTrip(req)
+}
+
+func (u *unwrapOnly) Unwrap() http.RoundTripper {
+	return u.rt
 }
 
 // closeSpy is a request body that records that it was closed.

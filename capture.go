@@ -72,6 +72,11 @@ func (c *Capture) Unwrap() http.RoundTripper {
 	return c.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (c *Capture) CloseIdleConnections() {
+	closeIdleConnections(c.Transport)
+}
+
 //
 
 type captureBody struct {

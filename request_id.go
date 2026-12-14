@@ -34,6 +34,11 @@ func (r *RequestID) Unwrap() http.RoundTripper {
 	return r.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (r *RequestID) CloseIdleConnections() {
+	closeIdleConnections(r.Transport)
+}
+
 //
 
 func genID() string {

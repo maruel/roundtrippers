@@ -50,6 +50,11 @@ func (t *Throttle) Unwrap() http.RoundTripper {
 	return t.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (t *Throttle) CloseIdleConnections() {
+	closeIdleConnections(t.Transport)
+}
+
 //
 
 // wait blocks until the next request slot and consumes it, unless ctx is done first.

@@ -79,6 +79,11 @@ func (a *AcceptCompressed) Unwrap() http.RoundTripper {
 	return a.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (a *AcceptCompressed) CloseIdleConnections() {
+	closeIdleConnections(a.Transport)
+}
+
 //
 
 // hasBody reports whether the response can have a body.

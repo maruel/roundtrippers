@@ -28,6 +28,16 @@ func Unwrap(rt http.RoundTripper) http.RoundTripper {
 	return rt
 }
 
+// closeIdleConnections closes the idle connections of the first transport in the chain that supports it.
+func closeIdleConnections(rt http.RoundTripper) {
+	switch rt := rt.(type) {
+	case interface{ CloseIdleConnections() }:
+		rt.CloseIdleConnections()
+	case Unwrapper:
+		closeIdleConnections(rt.Unwrap())
+	}
+}
+
 // closeBody closes the request body. [http.RoundTripper] requires it even when the request is not sent.
 func closeBody(req *http.Request) {
 	if req.Body != nil {

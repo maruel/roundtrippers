@@ -61,9 +61,7 @@ func (r *Retry) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, err
 		}
 		// When retrying, close the connect to increases the odds of the retry succeeding.
-		if deep, ok := Unwrap(r.Transport).(*http.Transport); ok {
-			deep.CloseIdleConnections()
-		}
+		r.CloseIdleConnections()
 		select {
 		case <-ctx.Done():
 			// Return the previous try response untouched.
@@ -87,6 +85,11 @@ func (r *Retry) RoundTrip(req *http.Request) (*http.Response, error) {
 // Unwrap implements Unwrapper.
 func (r *Retry) Unwrap() http.RoundTripper {
 	return r.Transport
+}
+
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (r *Retry) CloseIdleConnections() {
+	closeIdleConnections(r.Transport)
 }
 
 // RetryPolicy determines when Retry should retry an HTTP request.

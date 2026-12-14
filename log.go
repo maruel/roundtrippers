@@ -70,6 +70,11 @@ func (l *Log) Unwrap() http.RoundTripper {
 	return l.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (l *Log) CloseIdleConnections() {
+	closeIdleConnections(l.Transport)
+}
+
 //
 
 type logBody struct {

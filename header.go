@@ -59,6 +59,11 @@ func (h *Header) Unwrap() http.RoundTripper {
 	return h.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (h *Header) CloseIdleConnections() {
+	closeIdleConnections(h.Transport)
+}
+
 //
 
 // leftDomain reports whether the redirects that led to req ever left the domain of the initial request.

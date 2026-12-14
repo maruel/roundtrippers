@@ -64,6 +64,11 @@ func (p *PostCompressed) Unwrap() http.RoundTripper {
 	return p.Transport
 }
 
+// CloseIdleConnections implements the interface used by [http.Client.CloseIdleConnections].
+func (p *PostCompressed) CloseIdleConnections() {
+	closeIdleConnections(p.Transport)
+}
+
 func (p *PostCompressed) getCompressedBody(oldBody io.ReadCloser) (io.ReadCloser, error) {
 	r, w := io.Pipe()
 	switch p.Encoding {
