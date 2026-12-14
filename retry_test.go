@@ -178,7 +178,7 @@ func TestRetry(t *testing.T) {
 						}
 						f := &rateLimitOnce{retryAfter: line.retryAfter}
 						start := time.Now()
-						resp, err := (&Retry{Transport: f}).RoundTrip(req)
+						resp, err := (&Retry{Transport: f, Policy: &ExponentialBackoff{MaxTryCount: 3, MaxDuration: 10 * time.Second, Exp: 2}}).RoundTrip(req)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -398,6 +398,50 @@ func TestRetry(t *testing.T) {
 		if !ok || u.Unwrap() != http.DefaultTransport {
 			t.Fatal("unexpected")
 		}
+	})
+}
+
+func TestExponentialBackoff(t *testing.T) {
+	t.Parallel()
+	t.Run("Backoff", func(t *testing.T) {
+		t.Parallel()
+		t.Run("fractional", func(t *testing.T) {
+			t.Parallel()
+			e := ExponentialBackoff{MaxDuration: time.Minute, Exp: 1.5}
+			for try, want := range []time.Duration{time.Second, 1500 * time.Millisecond, 2250 * time.Millisecond, 3375 * time.Millisecond} {
+				if got, ok := e.Backoff(time.Now(), try, nil); !ok || got != want {
+					t.Errorf("try %d: got %s, %t; want %s, true", try, got, ok, want)
+				}
+			}
+		})
+
+		t.Run("overflow", func(t *testing.T) {
+			t.Parallel()
+			e := ExponentialBackoff{MaxDuration: time.Minute, Exp: 10}
+			if got, ok := e.Backoff(time.Now(), 100, nil); ok {
+				t.Errorf("got %s, want to give up", got)
+			}
+		})
+
+		t.Run("jitter", func(t *testing.T) {
+			t.Parallel()
+			e := ExponentialBackoff{MaxDuration: time.Minute, Exp: 2, Jitter: 0.5}
+			seen := map[time.Duration]struct{}{}
+			for range 100 {
+				got, ok := e.Backoff(time.Now(), 2, nil)
+				if !ok || got <= 2*time.Second || got > 4*time.Second {
+					t.Fatalf("got %s, %t; want within (2s, 4s], true", got, ok)
+				}
+				seen[got] = struct{}{}
+			}
+			if len(seen) < 2 {
+				t.Error("the delay is not random")
+			}
+			resp := &http.Response{Header: http.Header{"Retry-After": {"4"}}}
+			if got, ok := e.Backoff(time.Now(), 2, resp); !ok || got != 4*time.Second {
+				t.Errorf("got %s, %t with Retry-After; want 4s, true", got, ok)
+			}
+		})
 	})
 }
 

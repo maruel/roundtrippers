@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -109,8 +110,11 @@ type ExponentialBackoff struct {
 	// MaxDuration is the maximum time from the start of the first attempt to the start of the last one,
 	// including the delays requested by the server.
 	MaxDuration time.Duration
-	// Exp is the base of the exponential delay, in seconds.
+	// Exp is the base of the exponential delay, in seconds. Retry number n, starting at 0, waits Exp^n seconds.
 	Exp float64
+	// Jitter is the fraction of the exponential delay, between 0 and 1, that is randomized so that clients that
+	// failed together do not retry together. It only shortens the delay. It does not apply to Retry-After.
+	Jitter float64
 }
 
 // DefaultRetryPolicy is a reasonable default policy.
@@ -118,6 +122,7 @@ var DefaultRetryPolicy = ExponentialBackoff{
 	MaxTryCount: 3,
 	MaxDuration: 10 * time.Second, // 2^0 + 2^1 + 2^2 == 7
 	Exp:         2,
+	Jitter:      0.25,
 }
 
 // ShouldRetry reports whether the context, error, response, and retry limits allow another attempt.
@@ -149,7 +154,9 @@ func (e *ExponentialBackoff) Backoff(start time.Time, try int, resp *http.Respon
 		d, _ = ParseRetryAfter(resp.Header)
 	}
 	if d == 0 {
-		d = time.Duration(math.Pow(e.Exp, float64(try))) * time.Second
+		s := math.Pow(e.Exp, float64(try)) * (1 - e.Jitter*rand.Float64()) //nolint:gosec // Not a secret.
+		// Saturate instead of overflowing into a negative delay.
+		d = time.Duration(min(s, float64(math.MaxInt64/time.Second)) * float64(time.Second))
 	}
 	return d, d <= e.MaxDuration-time.Since(start)
 }
