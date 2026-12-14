@@ -27,11 +27,12 @@ func TestHeader(t *testing.T) {
 			allowCrossDomain bool
 			want             []string
 		}{
-			{"same host", []string{"http://a.com/1", "https://A.com:8443/2"}, false, []string{"secret", "secret"}},
-			{"subdomain", []string{"https://a.com/", "https://b.a.com/"}, false, []string{"secret", "secret"}},
-			{"parent domain", []string{"https://b.a.com/", "https://a.com/"}, false, []string{"secret", ""}},
+			{"same origin", []string{"https://a.com/1", "https://A.com:443/2"}, false, []string{"secret", "secret"}},
+			{"plain HTTP", []string{"https://a.com/", "http://a.com/"}, false, []string{"secret", ""}},
+			{"upgrade to HTTPS", []string{"http://a.com/", "https://a.com/"}, false, []string{"secret", ""}},
+			{"other port", []string{"https://a.com/", "https://a.com:8443/"}, false, []string{"secret", ""}},
+			{"subdomain", []string{"https://a.com/", "https://b.a.com/"}, false, []string{"secret", ""}},
 			{"other domain", []string{"https://a.com/", "https://b.com/"}, false, []string{"secret", ""}},
-			{"suffix without dot", []string{"https://a.com/", "https://ba.com/"}, false, []string{"secret", ""}},
 			{"and back", []string{"https://a.com/", "https://b.com/", "https://a.com/2"}, false, []string{"secret", "", ""}},
 			{"allowed", []string{"https://a.com/", "https://b.com/"}, true, []string{"secret", "secret"}},
 		}

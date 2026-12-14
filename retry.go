@@ -24,6 +24,9 @@ import (
 // It returns the last response with its headers and body intact, without sleeping, when the policy declines the
 // delay or when the request context would expire before the next attempt. The caller can then use
 // [ParseRetryAfter] to schedule a later request.
+//
+// It replays the body through the GetBody field of [http.Request]. When GetBody is nil, it reads the whole body into
+// memory before the first attempt; set GetBody to replay a large body, such as a file section, without buffering it.
 type Retry struct {
 	Transport http.RoundTripper
 	// Policy determines if an HTTP request should be retried and after how much time.

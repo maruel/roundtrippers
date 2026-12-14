@@ -7,7 +7,9 @@
 package roundtrippers
 
 import (
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -17,8 +19,9 @@ import (
 // It is useful to set the Authorization bearer token to all requests
 // simultaneously on the client.
 //
-// Like [http.Client] does for sensitive headers, it stops adding headers once a redirect leaves the domain of the
-// initial request and its subdomains, so that credentials are not sent to another host. Headers are still removed.
+// It stops adding headers once a redirect leaves the origin (scheme, host and port) of the initial request, so that a
+// redirect cannot send credentials to another scheme, host or port. This is stricter than [http.Client], which keeps
+// sensitive headers on the same hostname over any scheme or port and on its subdomains. Headers are still removed.
 type Header struct {
 	Transport http.RoundTripper
 	// Header is the headers to add or remove.
@@ -26,7 +29,7 @@ type Header struct {
 	// - A key with one value will reset the value for this key.
 	// - A key with multiple values will append the values to the preexisting ones, if any.
 	Header http.Header
-	// AllowCrossDomain keeps adding headers after a redirect to another domain. Do not set it when Header contains
+	// AllowCrossDomain keeps adding headers after a redirect to another origin. Do not set it when Header contains
 	// credentials.
 	AllowCrossDomain bool
 
@@ -36,7 +39,7 @@ type Header struct {
 // RoundTrip implements [http.RoundTripper].
 func (h *Header) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
-	removeOnly := !h.AllowCrossDomain && leftDomain(req)
+	removeOnly := !h.AllowCrossDomain && leftOrigin(req)
 	for k, v := range h.Header {
 		if removeOnly && len(v) != 0 {
 			continue
@@ -66,20 +69,31 @@ func (h *Header) CloseIdleConnections() {
 
 //
 
-// leftDomain reports whether the redirects that led to req ever left the domain of the initial request.
-func leftDomain(req *http.Request) bool {
-	hosts := []string{strings.ToLower(req.URL.Hostname())}
+// leftOrigin reports whether the redirects that led to req ever left the origin of the initial request.
+func leftOrigin(req *http.Request) bool {
+	origins := []string{origin(req.URL)}
 	// [http.Client] sets Response to the redirect that caused the request.
 	for req.Response != nil {
 		if req = req.Response.Request; req == nil {
 			// The initial request is unknown.
 			return true
 		}
-		hosts = append(hosts, strings.ToLower(req.URL.Hostname()))
+		origins = append(origins, origin(req.URL))
 	}
-	initial := hosts[len(hosts)-1]
-	return slices.ContainsFunc(hosts, func(h string) bool {
-		// An IPv6 zone could otherwise look like a subdomain.
-		return h != initial && (strings.ContainsAny(h, ":%") || !strings.HasSuffix(h, "."+initial))
-	})
+	initial := origins[len(origins)-1]
+	return slices.ContainsFunc(origins, func(o string) bool { return o != initial })
+}
+
+// origin returns the scheme, host and port of u, with the scheme's default port made explicit.
+func origin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	switch {
+	case port != "":
+	case scheme == "http":
+		port = "80"
+	case scheme == "https":
+		port = "443"
+	}
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
