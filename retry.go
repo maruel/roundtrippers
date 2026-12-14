@@ -7,20 +7,19 @@
 package roundtrippers
 
 import (
-	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"math"
 	"math/rand/v2"
+	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"time"
 )
 
-// Retry retries a request on HTTP 429 or 5xx.
+// Retry retries a request after a transient failure: HTTP 429, most 5xx, or a lost connection. See
+// [ExponentialBackoff.ShouldRetry] for the default rules.
 //
 // It returns the last response with its headers and body intact, without sleeping, when the policy declines the
 // delay or when the request context would expire before the next attempt. The caller can then use
@@ -52,7 +51,7 @@ func (r *Retry) RoundTrip(req *http.Request) (*http.Response, error) {
 	if timeAfter == nil {
 		timeAfter = time.After
 	}
-	for try := 0; policy.ShouldRetry(ctx, start, try, err, resp); try++ {
+	for try := 0; policy.ShouldRetry(req, start, try, err, resp); try++ {
 		sleep, ok := policy.Backoff(start, try, resp)
 		if !ok {
 			return resp, err
@@ -96,7 +95,7 @@ func (r *Retry) CloseIdleConnections() {
 // RetryPolicy determines when Retry should retry an HTTP request.
 type RetryPolicy interface {
 	// ShouldRetry reports whether the outcome of the attempt is worth retrying.
-	ShouldRetry(ctx context.Context, start time.Time, try int, err error, resp *http.Response) bool
+	ShouldRetry(req *http.Request, start time.Time, try int, err error, resp *http.Response) bool
 	// Backoff returns the delay before the next attempt, or false to give up because the delay is too long. It
 	// is responsible for honoring the Retry-After header; see [ParseRetryAfter]. resp is nil when the attempt
 	// failed without a response.
@@ -125,9 +124,14 @@ var DefaultRetryPolicy = ExponentialBackoff{
 	Jitter:      0.25,
 }
 
-// ShouldRetry reports whether the context, error, response, and retry limits allow another attempt.
-func (e *ExponentialBackoff) ShouldRetry(ctx context.Context, start time.Time, try int, err error, resp *http.Response) bool {
-	if try >= e.MaxTryCount || time.Since(start) > e.MaxDuration || ctx.Err() != nil || isNotRetriableError(err) {
+// ShouldRetry reports whether the retry limits allow another attempt and the failure looks transient.
+//
+// It retries any request that the server did not process: HTTP 429, 502, 503, 504, 524 and 529, and an internal
+// HTTP/2 stream error. After HTTP 500, 520 to 523 or a lost connection, the server may have processed the request.
+// It then only retries a request that [http.Transport] considers safe to repeat: GET, HEAD, OPTIONS, TRACE, or one
+// with an Idempotency-Key header.
+func (e *ExponentialBackoff) ShouldRetry(req *http.Request, start time.Time, try int, err error, resp *http.Response) bool {
+	if try >= e.MaxTryCount || time.Since(start) > e.MaxDuration || req.Context().Err() != nil {
 		return false
 	}
 	if resp == nil {
@@ -135,15 +139,22 @@ func (e *ExponentialBackoff) ShouldRetry(ctx context.Context, start time.Time, t
 		if err != nil && http2StreamError.MatchString(err.Error()) {
 			return true
 		}
+		return isConnectionLost(err) && isRepeatable(req)
+	}
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, // 429
+		http.StatusBadGateway,         // 502
+		http.StatusServiceUnavailable, // 503
+		http.StatusGatewayTimeout,     // 504
+		524,                           // Cloudflare non-standard code. See https://http.dev/524
+		529:                           // Qualys non-standard code. See https://http.dev/529
+		return true
+	case http.StatusInternalServerError, // 500
+		520, 521, 522, 523: // Cloudflare non-standard codes. See https://http.dev/520
+		return isRepeatable(req)
+	default:
 		return false
 	}
-	code := resp.StatusCode
-	return code == http.StatusTooManyRequests || // 429
-		code == http.StatusBadGateway || // 502
-		code == http.StatusServiceUnavailable || // 503
-		code == http.StatusGatewayTimeout || // 504
-		code == 524 || // Cloudflare non-standard code. See https://http.dev/524
-		code == 529 // Qualys non-standard code. See https://http.dev/529
 }
 
 // Backoff returns the delay requested by the server with Retry-After, or the exponential delay for the attempt
@@ -179,31 +190,27 @@ func ParseRetryAfter(h http.Header) (time.Duration, bool) {
 
 //
 
-// List of regexes used to match errors returned by net/http. These are not typed specifically so we resort to
-// matching on the error string. This is not ideal.
-var (
-	// redirectsErrorRe matches the error returned by net/http when the configured number of redirects is
-	// exhausted.
-	redirectsErrorRe = regexp.MustCompile(`stopped after \d+ redirects\z`)
-	// schemeErrorRe matches the error returned by net/http when the scheme specified in the URL is invalid.
-	schemeErrorRe = regexp.MustCompile(`unsupported protocol scheme`)
-	// invalidHeaderErrorRe matches the error returned by net/http when a request header or value is invalid.
-	invalidHeaderErrorRe = regexp.MustCompile(`invalid header`)
-	// notTrustedErrorRe matches the error returned by net/http when the TLS certificate is not trusted.
-	notTrustedErrorRe = regexp.MustCompile(`certificate is not trusted`)
-	// http2StreamError matches the error returned by net/http when a HTTP/2 stream is closed.
-	http2StreamError = regexp.MustCompile(`stream error: stream ID \d+; INTERNAL_ERROR; received from peer`)
-)
+// http2StreamError matches the error returned by net/http when a HTTP/2 stream is closed. It is not typed, so
+// resort to matching on the error string.
+var http2StreamError = regexp.MustCompile(`stream error: stream ID \d+; INTERNAL_ERROR; received from peer`)
 
-// isNotRetriableError catch untyped errors that must not be retried.
-func isNotRetriableError(err error) bool {
-	if v, ok := errors.AsType[*url.Error](err); ok {
-		if _, ok := errors.AsType[*tls.CertificateVerificationError](v.Err); ok {
-			return true
-		}
-		if s := v.Error(); redirectsErrorRe.MatchString(s) || schemeErrorRe.MatchString(s) || invalidHeaderErrorRe.MatchString(s) || notTrustedErrorRe.MatchString(s) {
-			return true
-		}
+// isConnectionLost reports whether an established connection broke before the response.
+//
+// It excludes a failure to connect or to negotiate TLS, which is likely permanent.
+func isConnectionLost(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
 	}
-	return false
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && (op.Op == "read" || op.Op == "write")
+}
+
+// isRepeatable reports whether sending the request twice is safe. It uses the same rule as [http.Transport].
+func isRepeatable(req *http.Request) bool {
+	switch req.Method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return true
+	default:
+		return req.Header.Get("Idempotency-Key") != "" || req.Header.Get("X-Idempotency-Key") != ""
+	}
 }

@@ -14,8 +14,8 @@ http.Client.
   adds support for Zstandard and Brotli for download.
 - 🚀 [PostCompressed](https://pkg.go.dev/github.com/maruel/roundtrippers#PostCompressed)
   transparently compresses POST body. Reduce your egress bandwidth. 💰
-- 🔄 [Retry](https://pkg.go.dev/github.com/maruel/roundtrippers#Retry) smartly retries on HTTP 429 and 5xx,
-  even on POST. It honors `Retry-After` within a time budget, exposes a configurable backoff policy and sleeps can be
+- 🔄 [Retry](https://pkg.go.dev/github.com/maruel/roundtrippers#Retry) smartly retries on HTTP 429, 5xx and
+  lost connections, even on POST when the server did not process the request. It honors `Retry-After` within a time budget, exposes a configurable backoff policy and sleeps can be
   nullified for fast replay tests.
 - ⏳ [Throttle](https://pkg.go.dev/github.com/maruel/roundtrippers#Throttle) slows down outbound requests.
   Useful to scrape a website without triggering scraping filters.

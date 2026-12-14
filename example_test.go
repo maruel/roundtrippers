@@ -8,7 +8,6 @@ package roundtrippers_test
 
 import (
 	"compress/gzip"
-	"context"
 	"fmt"
 	"io"
 	"log"
@@ -625,9 +624,9 @@ type PolicyCodes struct {
 	Codes []int
 }
 
-func (r *PolicyCodes) ShouldRetry(ctx context.Context, start time.Time, try int, err error, resp *http.Response) bool {
+func (r *PolicyCodes) ShouldRetry(req *http.Request, start time.Time, try int, err error, resp *http.Response) bool {
 	if resp != nil && slices.Contains(r.Codes, resp.StatusCode) {
 		return true
 	}
-	return r.RetryPolicy.ShouldRetry(ctx, start, try, err, resp)
+	return r.RetryPolicy.ShouldRetry(req, start, try, err, resp)
 }

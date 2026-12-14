@@ -8,6 +8,7 @@ package roundtrippers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -68,6 +69,45 @@ func TestRetry(t *testing.T) {
 				}
 				if v := count.Load(); v != 2 {
 					t.Fatalf("expected 2 tries, got %d", v)
+				}
+			})
+
+			t.Run("connection closed by the server", func(t *testing.T) {
+				t.Parallel()
+				var count atomic.Int64
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if count.Add(1) == 1 {
+						panic(http.ErrAbortHandler)
+					}
+					_, _ = w.Write([]byte("hi"))
+				}))
+				t.Cleanup(ts.Close)
+				c := http.Client{Transport: &Retry{
+					Transport: http.DefaultTransport,
+					TimeAfter: func(time.Duration) <-chan time.Time {
+						c := make(chan time.Time, 1)
+						c <- time.Now()
+						return c
+					},
+				}}
+				for _, method := range []string{http.MethodGet, http.MethodPost} {
+					count.Store(0)
+					req, err := http.NewRequestWithContext(t.Context(), method, ts.URL, http.NoBody)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp, err := c.Do(req)
+					if resp != nil {
+						if err2 := resp.Body.Close(); err2 != nil {
+							t.Error(err2)
+						}
+					}
+					if method == http.MethodGet && (err != nil || count.Load() != 2) {
+						t.Errorf("GET: got error %v after %d tries, want success after 2", err, count.Load())
+					}
+					if method == http.MethodPost && (err == nil || count.Load() != 1) {
+						t.Errorf("POST: got error %v after %d tries, want an error after 1", err, count.Load())
+					}
 				}
 			})
 
@@ -403,6 +443,69 @@ func TestRetry(t *testing.T) {
 
 func TestExponentialBackoff(t *testing.T) {
 	t.Parallel()
+	t.Run("ShouldRetry", func(t *testing.T) {
+		t.Parallel()
+		const never, repeatable, always = "never", "repeatable", "always"
+		reset := &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
+		data := []struct {
+			name string
+			code int
+			err  error
+			want string
+		}{
+			{"200", 200, nil, never},
+			{"404", 404, nil, never},
+			{"429", 429, nil, always},
+			{"500", 500, nil, repeatable},
+			{"501", 501, nil, never},
+			{"502", 502, nil, always},
+			{"503", 503, nil, always},
+			{"504", 504, nil, always},
+			{"520", 520, nil, repeatable},
+			{"525", 525, nil, never},
+			{"529", 529, nil, always},
+			{"connection reset", 0, fmt.Errorf("transport connection broken: %w", reset), repeatable},
+			{"closed before the response", 0, io.EOF, repeatable},
+			{"HTTP/2 stream error", 0, errors.New("stream error: stream ID 1; INTERNAL_ERROR; received from peer"), always},
+			{"connection refused", 0, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}, never},
+			{"TLS alert", 0, &net.OpError{Op: "remote error", Err: errors.New("tls: handshake failure")}, never},
+			{"unknown", 0, errors.New("unknown"), never},
+		}
+		requests := []struct {
+			name       string
+			method     string
+			key        string
+			repeatable bool
+		}{
+			{"GET", http.MethodGet, "", true},
+			{"POST", http.MethodPost, "", false},
+			{"PUT", http.MethodPut, "", false},
+			{"POST with Idempotency-Key", http.MethodPost, "key", true},
+		}
+		for _, r := range requests {
+			for _, line := range data {
+				t.Run(r.name+" "+line.name, func(t *testing.T) {
+					t.Parallel()
+					req, err := http.NewRequestWithContext(t.Context(), r.method, "http://example.com", http.NoBody)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if r.key != "" {
+						req.Header.Set("Idempotency-Key", r.key)
+					}
+					var resp *http.Response
+					if line.err == nil {
+						resp = &http.Response{StatusCode: line.code, Body: http.NoBody}
+					}
+					want := line.want == always || line.want == repeatable && r.repeatable
+					if got := DefaultRetryPolicy.ShouldRetry(req, time.Now(), 0, line.err, resp); got != want {
+						t.Fatalf("got %t, want %t", got, want)
+					}
+				})
+			}
+		}
+	})
+
 	t.Run("Backoff", func(t *testing.T) {
 		t.Parallel()
 		t.Run("fractional", func(t *testing.T) {
