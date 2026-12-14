@@ -20,14 +20,14 @@ import (
 // PostCompressed empowers the client to POST zstd, br and gzip compressed requests.
 type PostCompressed struct {
 	Transport http.RoundTripper
-	// Encoding determines HTTP POST compression. It must be empty or one of: "zstd", "br" or "zstd".
+	// Encoding determines HTTP POST compression. It must be one of "br", "gzip" or "zstd".
 	//
 	// Warning ⚠: compressing POST content is not supported on most servers.
 	Encoding string
 	// Level is the compression level.
 	// - "br" uses values between 1 and 11. If unset, defaults to 3.
 	// - "gzip" uses values between 1 and 9. If unset, defaults to 3.
-	// - "zstd"  uses values between 1 and 4. If unset, defaults to 2.
+	// - "zstd" uses values between 1 and 4. If unset, defaults to 1.
 	Level int
 
 	_ struct{}
