@@ -17,8 +17,8 @@ import (
 	"time"
 )
 
-// Log is a http.RoundTripper that logs each request and response via slog.
-// It defaults to slog.LevelInfo level unless an error is returned from the
+// Log is a [http.RoundTripper] that logs each request and response via slog.
+// It defaults to [slog.LevelInfo] level unless an error is returned from the
 // roundtripper, then the final log is logged at error level.
 //
 // It redacts the password in the URL, but not secrets in the query string. It does not log the traffic that
@@ -32,7 +32,7 @@ type Log struct {
 	_ struct{}
 }
 
-// RoundTrip implements http.RoundTripper.
+// RoundTrip implements [http.RoundTripper].
 func (l *Log) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	rid := req.Header.Get("X-Request-ID")

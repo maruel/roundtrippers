@@ -13,18 +13,18 @@ import (
 	"sync"
 )
 
-// Record is a captured HTTP request and response by the Capture http.RoundTripper.
+// Record is a captured HTTP request and response by the Capture [http.RoundTripper].
 type Record struct {
 	// Request is guaranteed to have GetBody set is Body was set. Use this to read the POST's body.
 	Request  *http.Request
 	Response *http.Response
-	// Err is the error returned by the http.RoundTripper.Do(), if any.
+	// Err is the error returned by the [http.RoundTripper], if any.
 	Err error
 
 	_ struct{}
 }
 
-// Capture is a http.RoundTripper that records each request.
+// Capture is a [http.RoundTripper] that records each request.
 //
 // It sends the [Record] when the response body is closed. It sends it immediately, without a body, for a failed
 // request or a protocol upgrade.
@@ -35,7 +35,7 @@ type Capture struct {
 	_ struct{}
 }
 
-// RoundTrip implements http.RoundTripper.
+// RoundTrip implements [http.RoundTripper].
 func (c *Capture) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Ensures GetBody is set, so the user can read this.
 	if req.Body != nil && req.Body != http.NoBody {

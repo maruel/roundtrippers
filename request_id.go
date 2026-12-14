@@ -12,7 +12,7 @@ import (
 	"net/http"
 )
 
-// RequestID is a http.RoundTripper that adds a unique X-Request-ID to each
+// RequestID is a [http.RoundTripper] that adds a unique X-Request-ID to each
 // request.
 //
 // It is useful to track requests simultaneously on the client and the server
@@ -23,7 +23,7 @@ type RequestID struct {
 	_ struct{}
 }
 
-// RoundTrip implements http.RoundTripper.
+// RoundTrip implements [http.RoundTripper].
 func (r *RequestID) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("X-Request-ID", genID())

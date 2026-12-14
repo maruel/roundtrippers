@@ -17,16 +17,10 @@ import (
 	"github.com/maruel/roundtrippers"
 )
 
-func TestHeader_Unwrap(t *testing.T) {
-	var r http.RoundTripper = &roundtrippers.Header{Transport: http.DefaultTransport}
-	u, ok := r.(roundtrippers.Unwrapper)
-	if !ok || u.Unwrap() != http.DefaultTransport {
-		t.Fatal("unexpected")
-	}
-}
-
 func TestHeader(t *testing.T) {
+	t.Parallel()
 	t.Run("RoundTrip", func(t *testing.T) {
+		t.Parallel()
 		data := []struct {
 			name             string
 			urls             []string
@@ -43,6 +37,7 @@ func TestHeader(t *testing.T) {
 		}
 		for _, line := range data {
 			t.Run(line.name, func(t *testing.T) {
+				t.Parallel()
 				r := &redirects{urls: line.urls[1:]}
 				c := http.Client{Transport: &roundtrippers.Header{
 					Transport:        r,
@@ -72,6 +67,15 @@ func TestHeader(t *testing.T) {
 					t.Fatalf("got tokens %q, want %q", got, line.want)
 				}
 			})
+		}
+	})
+
+	t.Run("Unwrap", func(t *testing.T) {
+		t.Parallel()
+		var r http.RoundTripper = &roundtrippers.Header{Transport: http.DefaultTransport}
+		u, ok := r.(roundtrippers.Unwrapper)
+		if !ok || u.Unwrap() != http.DefaultTransport {
+			t.Fatal("unexpected")
 		}
 	})
 }

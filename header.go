@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// Header is a http.RoundTripper that adds a set of headers to each request.
+// Header is a [http.RoundTripper] that adds a set of headers to each request.
 //
 // It is useful to set the Authorization bearer token to all requests
 // simultaneously on the client.
@@ -33,7 +33,7 @@ type Header struct {
 	_ struct{}
 }
 
-// RoundTrip implements http.RoundTripper.
+// RoundTrip implements [http.RoundTripper].
 func (h *Header) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	removeOnly := !h.AllowCrossDomain && leftDomain(req)
@@ -64,7 +64,7 @@ func (h *Header) Unwrap() http.RoundTripper {
 // leftDomain reports whether the redirects that led to req ever left the domain of the initial request.
 func leftDomain(req *http.Request) bool {
 	hosts := []string{strings.ToLower(req.URL.Hostname())}
-	// http.Client sets Response to the redirect that caused the request.
+	// [http.Client] sets Response to the redirect that caused the request.
 	for req.Response != nil {
 		if req = req.Response.Request; req == nil {
 			// The initial request is unknown.

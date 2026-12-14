@@ -21,371 +21,391 @@ import (
 	"time"
 )
 
-func TestRetry_error_compress_bad(t *testing.T) {
-	c := http.Client{Transport: &Retry{Transport: http.DefaultTransport}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:0", strings.NewReader("hello"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "text/plain")
-	resp, err := c.Do(req)
-	if resp != nil {
-		if err2 := resp.Body.Close(); err2 != nil {
-			t.Error(err2)
-		}
-		t.Fatal("unexpected response")
-	}
-	if err == nil {
-		t.Fatal("expected error")
-	}
-}
-
-func TestRetry_get(t *testing.T) {
-	var count atomic.Int64
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v := count.Add(1)
-		t.Logf("%s: %d", r.Method, v)
-		if v == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte("hi"))
-	}))
-	defer ts.Close()
-	c := http.Client{Transport: &Retry{
-		Transport: http.DefaultTransport,
-		TimeAfter: func(time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			c <- time.Now()
-			return c
-		},
-	}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = resp.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if s := string(b); s != "hi" {
-		t.Fatalf("want \"hi\", got %q", s)
-	}
-	if v := count.Load(); v != 2 {
-		t.Fatalf("expected 2 tries, got %d", v)
-	}
-}
-
-func TestRetry_redirect_infinite(t *testing.T) {
-	var count atomic.Int64
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		http.Redirect(w, r, "/again", http.StatusTemporaryRedirect)
-	}))
-	defer ts.Close()
-	c := http.Client{Transport: &Retry{
-		Transport: http.DefaultTransport,
-		TimeAfter: func(time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			c <- time.Now()
-			return c
-		},
-	}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.Do(req)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if err = resp.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if v := count.Load(); v != 10 {
-		t.Fatalf("expected 10 tries, got %d", v)
-	}
-}
-
-func TestRetry_invalid_scheme(t *testing.T) {
-	var count atomic.Int64
-	var ts *httptest.Server
-	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		// It doesn't trigger the code I want it to trigger.
-		http.Redirect(w, r, "foo://"+ts.Listener.Addr().String(), http.StatusTemporaryRedirect)
-	}))
-	defer ts.Close()
-	c := http.Client{Transport: &Retry{
-		Transport: http.DefaultTransport,
-		TimeAfter: func(time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			c <- time.Now()
-			return c
-		},
-	}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.Do(req)
-	if resp != nil {
-		if err2 := resp.Body.Close(); err2 != nil {
-			t.Error(err2)
-		}
-	}
-	if resp != nil || err == nil {
-		t.Fatal(err)
-	}
-	if v := count.Load(); v != 1 {
-		t.Fatalf("expected 1 tries, got %d", v)
-	}
-}
-
-func TestRetry_invalid_cert(t *testing.T) {
-	var count atomic.Int64
-	ts2 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		_, _ = w.Write([]byte("hi"))
-	}))
-	defer ts2.Close()
-	ts2.Config.ErrorLog = log.New(io.Discard, "", 0)
-	ts1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		// It doesn't trigger the code I want it to trigger.
-		http.Redirect(w, r, ts2.URL, http.StatusTemporaryRedirect)
-	}))
-	defer ts1.Close()
-	c := http.Client{Transport: &Retry{
-		Transport: http.DefaultTransport,
-		TimeAfter: func(time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			c <- time.Now()
-			return c
-		},
-	}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts1.URL, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.Do(req)
-	if resp != nil {
-		if err2 := resp.Body.Close(); err2 != nil {
-			t.Error(err2)
-		}
-	}
-	if resp != nil || err == nil {
-		t.Fatal(err)
-	}
-	if v := count.Load(); v != 1 {
-		t.Fatalf("expected 1 tries, got %d", v)
-	}
-}
-
-func TestRetry_invalid_protocol(t *testing.T) {
-	lc := net.ListenConfig{}
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		if l, err = lc.Listen(t.Context(), "tcp6", "[::1]:0"); err != nil {
-			t.Fatalf("failed to listen on a port: %v", err)
-		}
-	}
-	t.Cleanup(func() {
-		if err := l.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	go func() {
-		c, err2 := l.Accept()
-		if err2 != nil {
-			t.Error(err2)
-			return
-		}
-		// It doesn't trigger the code I want it to trigger.
-		if _, err := c.Write([]byte("HTTP/0.0 99\r\n")); err != nil {
-			t.Error(err)
-		}
-		if err := c.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	c := http.Client{Transport: &Retry{
-		Transport: http.DefaultTransport,
-		TimeAfter: func(time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			c <- time.Now()
-			return c
-		},
-	}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+l.Addr().String(), http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.Do(req)
-	if resp != nil {
-		if err2 := resp.Body.Close(); err2 != nil {
-			t.Error(err2)
-		}
-	}
-	if resp != nil || err == nil {
-		t.Fatal(err)
-	}
-}
-
-func TestRetry_post(t *testing.T) {
-	data := []struct {
-		r    io.Reader
-		code int
-		hdr  http.Header
-	}{
-		// This will set GetBody due to type assertion in http.NewRequestWithContext().
-		{strings.NewReader("hello"), 503, nil},
-		{strings.NewReader("hello"), 429, http.Header{"Retry-After": []string{"1"}}},
-		{
-			strings.NewReader("hello"),
-			429,
-			http.Header{"Retry-After": []string{time.Now().Add(time.Second).UTC().Format(http.TimeFormat)}},
-		},
-		// This will not set GetBody because it's a custom type.
-		{&reader{"hello"}, 503, nil},
-	}
-	for i, line := range data {
-		t.Run(fmt.Sprintf("%d-%d", i, line.code), func(t *testing.T) {
-			var count atomic.Int64
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				_ = r.Body.Close()
-				v := count.Add(1)
-				t.Logf("%s: %d", r.Method, v)
-				if v == 1 {
-					for k, values := range line.hdr {
-						for _, v := range values {
-							t.Logf("%s=%s", k, v)
-							w.Header().Set(k, v)
-						}
+func TestRetry(t *testing.T) {
+	t.Parallel()
+	t.Run("RoundTrip", func(t *testing.T) {
+		t.Parallel()
+		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
+			t.Run("get", func(t *testing.T) {
+				t.Parallel()
+				var count atomic.Int64
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					v := count.Add(1)
+					t.Logf("%s: %d", r.Method, v)
+					if v == 1 {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
 					}
-					w.WriteHeader(line.code)
-					return
+					_, _ = w.Write([]byte("hi"))
+				}))
+				t.Cleanup(ts.Close)
+				c := http.Client{Transport: &Retry{
+					Transport: http.DefaultTransport,
+					TimeAfter: func(time.Duration) <-chan time.Time {
+						c := make(chan time.Time, 1)
+						c <- time.Now()
+						return c
+					},
+				}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
+				if err != nil {
+					t.Fatal(err)
 				}
-				_, _ = w.Write([]byte("hi"))
-			}))
-			defer ts.Close()
-			c := http.Client{Transport: &Retry{
-				Transport: http.DefaultTransport,
-				TimeAfter: func(time.Duration) <-chan time.Time {
-					c := make(chan time.Time, 1)
-					c <- time.Now()
-					return c
-				},
-			}}
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL, line.r)
-			if err != nil {
-				t.Fatal(err)
+				resp, err := c.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = resp.Body.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if s := string(b); s != "hi" {
+					t.Fatalf("want \"hi\", got %q", s)
+				}
+				if v := count.Load(); v != 2 {
+					t.Fatalf("expected 2 tries, got %d", v)
+				}
+			})
+
+			t.Run("post", func(t *testing.T) {
+				t.Parallel()
+				data := []struct {
+					r    io.Reader
+					code int
+					hdr  http.Header
+				}{
+					// This will set GetBody due to type assertion in http.NewRequestWithContext().
+					{strings.NewReader("hello"), 503, nil},
+					{strings.NewReader("hello"), 429, http.Header{"Retry-After": []string{"1"}}},
+					{
+						strings.NewReader("hello"),
+						429,
+						http.Header{"Retry-After": []string{time.Now().Add(time.Second).UTC().Format(http.TimeFormat)}},
+					},
+					// This will not set GetBody because it's a custom type.
+					{&reader{"hello"}, 503, nil},
+				}
+				for i, line := range data {
+					t.Run(fmt.Sprintf("%d-%d", i, line.code), func(t *testing.T) {
+						t.Parallel()
+						var count atomic.Int64
+						ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							_, _ = io.Copy(io.Discard, r.Body)
+							_ = r.Body.Close()
+							v := count.Add(1)
+							t.Logf("%s: %d", r.Method, v)
+							if v == 1 {
+								for k, values := range line.hdr {
+									for _, v := range values {
+										t.Logf("%s=%s", k, v)
+										w.Header().Set(k, v)
+									}
+								}
+								w.WriteHeader(line.code)
+								return
+							}
+							_, _ = w.Write([]byte("hi"))
+						}))
+						t.Cleanup(ts.Close)
+						c := http.Client{Transport: &Retry{
+							Transport: http.DefaultTransport,
+							TimeAfter: func(time.Duration) <-chan time.Time {
+								c := make(chan time.Time, 1)
+								c <- time.Now()
+								return c
+							},
+						}}
+						req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL, line.r)
+						if err != nil {
+							t.Fatal(err)
+						}
+						req.Header.Set("Content-Type", "text/plain")
+						resp, err := c.Do(req)
+						if err != nil {
+							t.Fatal(err)
+						}
+						b, err := io.ReadAll(resp.Body)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err = resp.Body.Close(); err != nil {
+							t.Fatal(err)
+						}
+						if s := string(b); s != "hi" {
+							t.Fatalf("want \"hi\", got %q", s)
+						}
+						if v := count.Load(); v != 2 {
+							t.Fatalf("expected 2 tries, got %d", v)
+						}
+					})
+				}
+			})
+
+			data := []struct {
+				name       string
+				retryAfter string
+				timeout    time.Duration
+				wantCode   int
+				wantTries  int
+				wantSleep  time.Duration
+			}{
+				{"short", "5", 0, http.StatusOK, 2, 5 * time.Second},
+				{"exactly MaxDuration", "10", 0, http.StatusOK, 2, 10 * time.Second},
+				{"over MaxDuration", "11", 0, http.StatusTooManyRequests, 1, 0},
+				{"overflow", "9223372037", 0, http.StatusTooManyRequests, 1, 0},
+				{"zero uses backoff", "0", 0, http.StatusOK, 2, time.Second},
+				{"before deadline", "2", 3 * time.Second, http.StatusOK, 2, 2 * time.Second},
+				{"past deadline", "5", 3 * time.Second, http.StatusTooManyRequests, 1, 0},
+				{"backoff past deadline", "", 500 * time.Millisecond, http.StatusTooManyRequests, 1, 0},
 			}
-			req.Header.Set("Content-Type", "text/plain")
-			resp, err := c.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := io.ReadAll(resp.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = resp.Body.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if s := string(b); s != "hi" {
-				t.Fatalf("want \"hi\", got %q", s)
-			}
-			if v := count.Load(); v != 2 {
-				t.Fatalf("expected 2 tries, got %d", v)
+			for _, line := range data {
+				t.Run(line.name, func(t *testing.T) {
+					t.Parallel()
+					synctest.Test(t, func(t *testing.T) {
+						ctx := t.Context()
+						if line.timeout != 0 {
+							var cancel context.CancelFunc
+							ctx, cancel = context.WithTimeout(ctx, line.timeout)
+							t.Cleanup(cancel)
+						}
+						req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", http.NoBody)
+						if err != nil {
+							t.Fatal(err)
+						}
+						f := &rateLimitOnce{retryAfter: line.retryAfter}
+						start := time.Now()
+						resp, err := (&Retry{Transport: f}).RoundTrip(req)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if got := time.Since(start); got != line.wantSleep {
+							t.Errorf("slept %s, want %s", got, line.wantSleep)
+						}
+						if resp.StatusCode != line.wantCode {
+							t.Errorf("got status %d, want %d", resp.StatusCode, line.wantCode)
+						}
+						if f.tries != line.wantTries {
+							t.Errorf("got %d tries, want %d", f.tries, line.wantTries)
+						}
+						// The response must still be readable when giving up.
+						b, err := io.ReadAll(resp.Body)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err = resp.Body.Close(); err != nil {
+							t.Fatal(err)
+						}
+						if got, want := string(b), http.StatusText(line.wantCode); got != want {
+							t.Errorf("got body %q, want %q", got, want)
+						}
+					})
+				})
 			}
 		})
-	}
-}
 
-func TestRetry_Unwrap(t *testing.T) {
-	var r http.RoundTripper = &Retry{Transport: http.DefaultTransport}
-	u, ok := r.(Unwrapper)
-	if !ok || u.Unwrap() != http.DefaultTransport {
-		t.Fatal("unexpected")
-	}
-}
+		t.Run("error", func(t *testing.T) {
+			t.Parallel()
+			t.Run("bad URL", func(t *testing.T) {
+				t.Parallel()
+				c := http.Client{Transport: &Retry{Transport: http.DefaultTransport}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:0", strings.NewReader("hello"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", "text/plain")
+				resp, err := c.Do(req)
+				if resp != nil {
+					if err2 := resp.Body.Close(); err2 != nil {
+						t.Error(err2)
+					}
+					t.Fatal("unexpected response")
+				}
+				if err == nil {
+					t.Fatal("expected error")
+				}
+			})
 
-func TestRetry(t *testing.T) {
-	t.Run("RoundTrip", func(t *testing.T) {
-		data := []struct {
-			name       string
-			retryAfter string
-			timeout    time.Duration
-			wantCode   int
-			wantTries  int
-			wantSleep  time.Duration
-		}{
-			{"short", "5", 0, http.StatusOK, 2, 5 * time.Second},
-			{"exactly MaxDuration", "10", 0, http.StatusOK, 2, 10 * time.Second},
-			{"over MaxDuration", "11", 0, http.StatusTooManyRequests, 1, 0},
-			{"overflow", "9223372037", 0, http.StatusTooManyRequests, 1, 0},
-			{"zero uses backoff", "0", 0, http.StatusOK, 2, time.Second},
-			{"before deadline", "2", 3 * time.Second, http.StatusOK, 2, 2 * time.Second},
-			{"past deadline", "5", 3 * time.Second, http.StatusTooManyRequests, 1, 0},
-			{"backoff past deadline", "", 500 * time.Millisecond, http.StatusTooManyRequests, 1, 0},
-		}
-		for _, line := range data {
-			t.Run(line.name, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					ctx := t.Context()
-					if line.timeout != 0 {
-						var cancel context.CancelFunc
-						ctx, cancel = context.WithTimeout(ctx, line.timeout)
-						defer cancel()
+			t.Run("infinite redirect", func(t *testing.T) {
+				t.Parallel()
+				var count atomic.Int64
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					count.Add(1)
+					http.Redirect(w, r, "/again", http.StatusTemporaryRedirect)
+				}))
+				t.Cleanup(ts.Close)
+				c := http.Client{Transport: &Retry{
+					Transport: http.DefaultTransport,
+					TimeAfter: func(time.Duration) <-chan time.Time {
+						c := make(chan time.Time, 1)
+						c <- time.Now()
+						return c
+					},
+				}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := c.Do(req)
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				if err = resp.Body.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if v := count.Load(); v != 10 {
+					t.Fatalf("expected 10 tries, got %d", v)
+				}
+			})
+
+			t.Run("invalid scheme", func(t *testing.T) {
+				t.Parallel()
+				var count atomic.Int64
+				var ts *httptest.Server
+				ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					count.Add(1)
+					// It doesn't trigger the code I want it to trigger.
+					http.Redirect(w, r, "foo://"+ts.Listener.Addr().String(), http.StatusTemporaryRedirect)
+				}))
+				t.Cleanup(ts.Close)
+				c := http.Client{Transport: &Retry{
+					Transport: http.DefaultTransport,
+					TimeAfter: func(time.Duration) <-chan time.Time {
+						c := make(chan time.Time, 1)
+						c <- time.Now()
+						return c
+					},
+				}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := c.Do(req)
+				if resp != nil {
+					if err2 := resp.Body.Close(); err2 != nil {
+						t.Error(err2)
 					}
-					req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", http.NoBody)
-					if err != nil {
-						t.Fatal(err)
+				}
+				if resp != nil || err == nil {
+					t.Fatal(err)
+				}
+				if v := count.Load(); v != 1 {
+					t.Fatalf("expected 1 tries, got %d", v)
+				}
+			})
+
+			t.Run("invalid certificate", func(t *testing.T) {
+				t.Parallel()
+				var count atomic.Int64
+				ts2 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					count.Add(1)
+					_, _ = w.Write([]byte("hi"))
+				}))
+				t.Cleanup(ts2.Close)
+				ts2.Config.ErrorLog = log.New(io.Discard, "", 0)
+				ts1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					count.Add(1)
+					// It doesn't trigger the code I want it to trigger.
+					http.Redirect(w, r, ts2.URL, http.StatusTemporaryRedirect)
+				}))
+				t.Cleanup(ts1.Close)
+				c := http.Client{Transport: &Retry{
+					Transport: http.DefaultTransport,
+					TimeAfter: func(time.Duration) <-chan time.Time {
+						c := make(chan time.Time, 1)
+						c <- time.Now()
+						return c
+					},
+				}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts1.URL, http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := c.Do(req)
+				if resp != nil {
+					if err2 := resp.Body.Close(); err2 != nil {
+						t.Error(err2)
 					}
-					f := &rateLimitOnce{retryAfter: line.retryAfter}
-					start := time.Now()
-					resp, err := (&Retry{Transport: f}).RoundTrip(req)
-					if err != nil {
-						t.Fatal(err)
+				}
+				if resp != nil || err == nil {
+					t.Fatal(err)
+				}
+				if v := count.Load(); v != 1 {
+					t.Fatalf("expected 1 tries, got %d", v)
+				}
+			})
+
+			t.Run("invalid protocol", func(t *testing.T) {
+				t.Parallel()
+				lc := net.ListenConfig{}
+				l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+				if err != nil {
+					if l, err = lc.Listen(t.Context(), "tcp6", "[::1]:0"); err != nil {
+						t.Fatalf("failed to listen on a port: %v", err)
 					}
-					if got := time.Since(start); got != line.wantSleep {
-						t.Errorf("slept %s, want %s", got, line.wantSleep)
-					}
-					if resp.StatusCode != line.wantCode {
-						t.Errorf("got status %d, want %d", resp.StatusCode, line.wantCode)
-					}
-					if f.tries != line.wantTries {
-						t.Errorf("got %d tries, want %d", f.tries, line.wantTries)
-					}
-					// The response must still be readable when giving up.
-					b, err := io.ReadAll(resp.Body)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err = resp.Body.Close(); err != nil {
-						t.Fatal(err)
-					}
-					if got, want := string(b), http.StatusText(line.wantCode); got != want {
-						t.Errorf("got body %q, want %q", got, want)
+				}
+				t.Cleanup(func() {
+					if err := l.Close(); err != nil {
+						t.Error(err)
 					}
 				})
+				go func() {
+					c, err2 := l.Accept()
+					if err2 != nil {
+						t.Error(err2)
+						return
+					}
+					// It doesn't trigger the code I want it to trigger.
+					if _, err := c.Write([]byte("HTTP/0.0 99\r\n")); err != nil {
+						t.Error(err)
+					}
+					if err := c.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				c := http.Client{Transport: &Retry{
+					Transport: http.DefaultTransport,
+					TimeAfter: func(time.Duration) <-chan time.Time {
+						c := make(chan time.Time, 1)
+						c <- time.Now()
+						return c
+					},
+				}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+l.Addr().String(), http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := c.Do(req)
+				if resp != nil {
+					if err2 := resp.Body.Close(); err2 != nil {
+						t.Error(err2)
+					}
+				}
+				if resp != nil || err == nil {
+					t.Fatal(err)
+				}
 			})
+		})
+	})
+
+	t.Run("Unwrap", func(t *testing.T) {
+		t.Parallel()
+		var r http.RoundTripper = &Retry{Transport: http.DefaultTransport}
+		u, ok := r.(Unwrapper)
+		if !ok || u.Unwrap() != http.DefaultTransport {
+			t.Fatal("unexpected")
 		}
 	})
 }
 
 func TestParseRetryAfter(t *testing.T) {
+	t.Parallel()
 	// synctest starts at 2000-01-01 00:00:00 UTC.
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		data := []struct {
 			in   string
 			want time.Duration
@@ -400,6 +420,7 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 		for _, line := range data {
 			t.Run(line.in, func(t *testing.T) {
+				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					got, ok := ParseRetryAfter(http.Header{"Retry-After": {line.in}})
 					if !ok || got != line.want {
@@ -410,8 +431,10 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		for _, in := range []string{"", "-1", "1.5", "soon"} {
 			t.Run(in, func(t *testing.T) {
+				t.Parallel()
 				if got, ok := ParseRetryAfter(http.Header{"Retry-After": {in}}); ok {
 					t.Fatalf("got %s, want rejection", got)
 				}

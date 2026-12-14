@@ -2,10 +2,11 @@
 # Use of this source code is governed under the Apache License, Version 2.0
 # that can be found in the LICENSE file.
 
-# golangci-lint configuration.
+# Static analysis and formatting rules for the Go code.
 
 version: "2"
 run:
+  allow-parallel-runners: true
   tests: true
 linters:
   enable:
@@ -14,6 +15,7 @@ linters:
     - bidichk
     - bodyclose
     - canonicalheader
+    - commentcheck
     - contextcheck
     - copyloopvar
     - dupl
@@ -38,6 +40,7 @@ linters:
     - gosec
     - gosmopolitan
     - grouper
+    - idiomcheck
     - iface
     - importas
     - inamedparam
@@ -45,6 +48,7 @@ linters:
     - iotamixing
     - loggercheck
     - makezero
+    - methodfilecheck
     - mirror
     - modernize
     - musttag
@@ -55,6 +59,7 @@ linters:
     - noctx
     - nolintlint
     - nosprintfhostport
+    - paralleltest
     - perfsprint
     - prealloc
     - predeclared
@@ -66,12 +71,24 @@ linters:
     - tparallel
     - unconvert
     - unparam
-    - unused
     - usestdlibvars
     - usetesting
     - wastedassign
     - whitespace
   settings:
+    custom:
+      commentcheck:
+        type: module
+        description: Exported declarations need doc comments starting with their name; doc comments must attach to their declaration.
+        settings: {}
+      idiomcheck:
+        type: module
+        description: Owner Go idioms for test helpers, sets, test defers and sleeps, method tests, typed constants and test logs.
+        settings: {}
+      methodfilecheck:
+        type: module
+        description: Methods must be declared in the same file as their receiver type, in one contiguous block.
+        settings: {}
     exhaustive:
       default-signifies-exhaustive: true
     gocritic:
@@ -80,45 +97,21 @@ linters:
         - style
         - performance
       disabled-checks:
-        - appendAssign
-        - exitAfterDefer
-        - unnamedResult
-    gosec:
-      excludes:
-        - G101
-        - G107
-        - G110
-        - G115
-        - G204
-        - G301
-        - G302
-        - G304
-        - G306
-        - G703
-        - G704
-        - G705
-        - G706
+        - commentedOutCode
     revive:
       rules:
         - name: exported
           disabled: false
   exclusions:
     rules:
-      # Standalone examples intentionally demonstrate the HTTP convenience API
-      # and repeat complete, copyable compression examples.
+      # Examples are standalone and copyable. They repeat each other, use the
+      # HTTP convenience API, trust their own test server, and exit on failure.
       - path: ^example_test\.go$
-        linters: [dupl, noctx]
-      # Retry classifies direct net/http errors, not arbitrary error chains.
-      - path: ^retry\.go$
-        linters: [errorlint]
-        text: type assertion on error will fail on wrapped errors
-      - path: (.+)\.go$
-        text: should have a package comment
+        linters: [dupl, gosec, noctx]
+      - path: ^example_test\.go$
+        linters: [gocritic]
+        text: exitAfterDefer
 formatters:
   enable:
     - gofmt
     - goimports
-  settings:
-    gofmt:
-      # Simplify the code the way gofmt -s does.
-      simplify: true

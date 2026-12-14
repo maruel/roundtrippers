@@ -24,7 +24,7 @@ import (
 type Throttle struct {
 	Transport http.RoundTripper
 	QPS       float64
-	// TimeAfter can be hooked for unit tests to disable sleeping. It defaults to time.After().
+	// TimeAfter can be hooked for unit tests to disable sleeping. It defaults to [time.After].
 	TimeAfter func(d time.Duration) <-chan time.Time
 
 	once sync.Once

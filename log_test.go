@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,17 +23,24 @@ import (
 )
 
 func TestLog(t *testing.T) {
+	t.Parallel()
 	t.Run("RoundTrip", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			t.Run("redacts password", func(t *testing.T) {
+				t.Parallel()
 				var buf bytes.Buffer
-				logRequest(t, slog.NewJSONHandler(&buf, nil), &redirects{}, "http://user:hunter2@example.com/")
-				if got, want := decodeLogs(t, &buf)[0]["url"], "http://user:xxxxx@example.com/"; got != want {
+				u := url.URL{Scheme: "http", User: url.UserPassword("user", "hunter2"), Host: "example.com", Path: "/"}
+				logRequest(t, slog.NewJSONHandler(&buf, nil), &redirects{}, u.String())
+				const want = "http://user:xxxxx@example.com/" //nolint:gosec // Redacted.
+				if got := decodeLogs(t, &buf)[0]["url"]; got != want {
 					t.Fatalf("got url %q, want %q", got, want)
 				}
 			})
 
 			t.Run("duration", func(t *testing.T) {
+				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					// The second request waits for its slot.
 					th := &roundtrippers.Throttle{Transport: &redirects{}, QPS: 0.5}
@@ -53,7 +61,9 @@ func TestLog(t *testing.T) {
 		})
 
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			t.Run("bad_url", func(t *testing.T) {
+				t.Parallel()
 				c := http.Client{Transport: &roundtrippers.RequestID{Transport: &roundtrippers.Log{Transport: http.DefaultTransport, Logger: slog.New(slog.DiscardHandler)}}}
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "", http.NoBody)
 				if err != nil {
@@ -71,6 +81,7 @@ func TestLog(t *testing.T) {
 			})
 
 			t.Run("missing_request_id", func(t *testing.T) {
+				t.Parallel()
 				c := http.Client{Transport: &roundtrippers.Log{Transport: http.DefaultTransport, Logger: slog.New(slog.DiscardHandler)}}
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "", http.NoBody)
 				if err != nil {
@@ -88,12 +99,13 @@ func TestLog(t *testing.T) {
 			})
 
 			t.Run("short", func(t *testing.T) {
+				t.Parallel()
 				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Length", "1024")
 					w.WriteHeader(http.StatusOK)
 					_, _ = w.Write([]byte("too short"))
 				}))
-				defer ts.Close()
+				t.Cleanup(ts.Close)
 				c := http.Client{Transport: &roundtrippers.RequestID{Transport: &roundtrippers.Log{Transport: http.DefaultTransport, Logger: slog.New(slog.DiscardHandler)}}}
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, http.NoBody)
 				if err != nil {
@@ -118,6 +130,7 @@ func TestLog(t *testing.T) {
 	})
 
 	t.Run("Unwrap", func(t *testing.T) {
+		t.Parallel()
 		var r http.RoundTripper = &roundtrippers.Log{Transport: http.DefaultTransport}
 		u, ok := r.(roundtrippers.Unwrapper)
 		if !ok || u.Unwrap() != http.DefaultTransport {
@@ -129,9 +142,9 @@ func TestLog(t *testing.T) {
 //
 
 // logRequest sends a GET request through Log and closes the response.
-func logRequest(t *testing.T, h slog.Handler, rt http.RoundTripper, url string) {
+func logRequest(t *testing.T, h slog.Handler, rt http.RoundTripper, u string) {
 	c := http.Client{Transport: &roundtrippers.RequestID{Transport: &roundtrippers.Log{Transport: rt, Logger: slog.New(h)}}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}

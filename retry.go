@@ -9,6 +9,7 @@ package roundtrippers
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -29,11 +30,11 @@ type Retry struct {
 	//
 	// If unset, defaults to DefaultRetryPolicy.
 	Policy RetryPolicy
-	// TimeAfter can be hooked for unit tests to disable sleeping. It defaults to time.After().
+	// TimeAfter can be hooked for unit tests to disable sleeping. It defaults to [time.After].
 	TimeAfter func(d time.Duration) <-chan time.Time
 }
 
-// RoundTrip implements http.RoundTripper.
+// RoundTrip implements [http.RoundTripper].
 func (r *Retry) RoundTrip(req *http.Request) (*http.Response, error) {
 	policy := r.Policy
 	if policy == nil {
@@ -186,8 +187,8 @@ var (
 
 // isNotRetriableError catch untyped errors that must not be retried.
 func isNotRetriableError(err error) bool {
-	if v, ok := err.(*url.Error); ok {
-		if _, ok := v.Err.(*tls.CertificateVerificationError); ok {
+	if v, ok := errors.AsType[*url.Error](err); ok {
+		if _, ok := errors.AsType[*tls.CertificateVerificationError](v.Err); ok {
 			return true
 		}
 		if s := v.Error(); redirectsErrorRe.MatchString(s) || schemeErrorRe.MatchString(s) || invalidHeaderErrorRe.MatchString(s) || notTrustedErrorRe.MatchString(s) {

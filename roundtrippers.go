@@ -4,8 +4,8 @@
 
 // Compose HTTP transports with reusable request and response middleware.
 
-// Package roundtrippers is a collection of high quality http.RoundTripper to
-// augment your http.Client.
+// Package roundtrippers is a collection of high quality [http.RoundTripper] to
+// augment your [http.Client].
 package roundtrippers
 
 import (
@@ -28,7 +28,7 @@ func Unwrap(rt http.RoundTripper) http.RoundTripper {
 	return rt
 }
 
-// closeBody closes the request body. http.RoundTripper requires it even when the request is not sent.
+// closeBody closes the request body. [http.RoundTripper] requires it even when the request is not sent.
 func closeBody(req *http.Request) {
 	if req.Body != nil {
 		_ = req.Body.Close()

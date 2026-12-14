@@ -21,10 +21,13 @@ import (
 
 // TestRoundTripper tests the http.RoundTripper contract that every transport must preserve.
 func TestRoundTripper(t *testing.T) {
+	t.Parallel()
 	t.Run("protocol upgrade", func(t *testing.T) {
+		t.Parallel()
 		c := make(chan roundtrippers.Record, 1)
 		for name, rt := range wrapAll(&upgradeTransport{}, c) {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com", http.NoBody)
 				if err != nil {
 					t.Fatal(err)
@@ -36,20 +39,24 @@ func TestRoundTripper(t *testing.T) {
 				if _, ok := resp.Body.(io.ReadWriteCloser); !ok {
 					t.Errorf("body %T is not writable", resp.Body)
 				}
+				if name == "Capture" {
+					// The record must not wait for the connection to close.
+					if len(c) != 1 {
+						t.Fatalf("got %d records, want 1", len(c))
+					}
+					if r := <-c; r.Response.StatusCode != http.StatusSwitchingProtocols || r.Response.Body != http.NoBody {
+						t.Errorf("got record %+v, want a 101 response without a body", r.Response)
+					}
+				}
 				if err := resp.Body.Close(); err != nil {
 					t.Error(err)
 				}
 			})
 		}
-		if len(c) != 1 {
-			t.Fatalf("got %d records, want 1", len(c))
-		}
-		if r := <-c; r.Response.StatusCode != http.StatusSwitchingProtocols || r.Response.Body != http.NoBody {
-			t.Fatalf("got record %+v, want a 101 response without a body", r.Response)
-		}
 	})
 
 	t.Run("response body closed twice", func(t *testing.T) {
+		t.Parallel()
 		closeTwice := func(t *testing.T, rt http.RoundTripper) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com", http.NoBody)
 			if err != nil {
@@ -67,6 +74,7 @@ func TestRoundTripper(t *testing.T) {
 		}
 
 		t.Run("Capture", func(t *testing.T) {
+			t.Parallel()
 			c := make(chan roundtrippers.Record, 2)
 			closeTwice(t, &roundtrippers.Capture{Transport: &sinkTransport{}, C: c})
 			if len(c) != 1 {
@@ -75,6 +83,7 @@ func TestRoundTripper(t *testing.T) {
 		})
 
 		t.Run("Log", func(t *testing.T) {
+			t.Parallel()
 			var buf bytes.Buffer
 			closeTwice(t, &roundtrippers.RequestID{Transport: &roundtrippers.Log{
 				Transport: &sinkTransport{},
@@ -88,6 +97,7 @@ func TestRoundTripper(t *testing.T) {
 	})
 
 	t.Run("closes the request body", func(t *testing.T) {
+		t.Parallel()
 		post := func(ctx context.Context, t *testing.T, rt http.RoundTripper) error {
 			body := &closeSpy{Reader: strings.NewReader("hello")}
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.com", body)
@@ -107,8 +117,10 @@ func TestRoundTripper(t *testing.T) {
 		}
 
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			for name, rt := range wrapAll(&sinkTransport{}, make(chan roundtrippers.Record, 1)) {
 				t.Run(name, func(t *testing.T) {
+					t.Parallel()
 					if err := post(t.Context(), t, rt); err != nil {
 						t.Fatal(err)
 					}
@@ -117,6 +129,7 @@ func TestRoundTripper(t *testing.T) {
 		})
 
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			s := &sinkTransport{}
 			canceled, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -136,6 +149,7 @@ func TestRoundTripper(t *testing.T) {
 			}
 			for _, line := range data {
 				t.Run(line.name, func(t *testing.T) {
+					t.Parallel()
 					if err := post(line.ctx, t, line.rt); err == nil {
 						t.Fatal("expected an error")
 					}

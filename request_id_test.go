@@ -13,10 +13,14 @@ import (
 	"github.com/maruel/roundtrippers"
 )
 
-func TestRequestID_Unwrap(t *testing.T) {
-	var r http.RoundTripper = &roundtrippers.RequestID{Transport: http.DefaultTransport}
-	u, ok := r.(roundtrippers.Unwrapper)
-	if !ok || u.Unwrap() != http.DefaultTransport {
-		t.Fatal("unexpected")
-	}
+func TestRequestID(t *testing.T) {
+	t.Parallel()
+	t.Run("Unwrap", func(t *testing.T) {
+		t.Parallel()
+		var r http.RoundTripper = &roundtrippers.RequestID{Transport: http.DefaultTransport}
+		u, ok := r.(roundtrippers.Unwrapper)
+		if !ok || u.Unwrap() != http.DefaultTransport {
+			t.Fatal("unexpected")
+		}
+	})
 }
