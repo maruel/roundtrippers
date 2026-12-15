@@ -31,7 +31,7 @@ type Retry struct {
 	Transport http.RoundTripper
 	// Policy determines if an HTTP request should be retried and after how much time.
 	//
-	// If unset, defaults to DefaultRetryPolicy.
+	// If unset, defaults to [DefaultRetryPolicy].
 	Policy RetryPolicy
 	// TimeAfter can be hooked for unit tests to disable sleeping. It defaults to [time.After].
 	TimeAfter func(d time.Duration) <-chan time.Time
