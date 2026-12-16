@@ -38,7 +38,7 @@ fix: custom-gcl
 	@uv run --locked python scripts/update_agents_file_index.py
 
 test:
-	@go test -timeout=600s -v -covermode=count -coverprofile coverage.txt -bench=. -benchtime=1x ./...
+	@go test -covermode=count -coverprofile coverage.txt -bench=. -benchtime=1x ./...
 
 help:
 	@printf '  %-14s - %s\n' 'make help' 'Show available targets'
