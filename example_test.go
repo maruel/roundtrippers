@@ -166,15 +166,6 @@ func Example_pOST() {
 	fmt.Printf("POST: %s\n", string(b))
 }
 
-func acceptCompressed(r *http.Request, want string) bool {
-	for encoding := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
-		if strings.TrimSpace(encoding) == want {
-			return true
-		}
-	}
-	return false
-}
-
 func ExampleAcceptCompressed_br() {
 	// Example on how to hook into the HTTP client roundtripper to enable zstd and brotli.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -629,4 +620,13 @@ func (r *PolicyCodes) ShouldRetry(req *http.Request, start time.Time, try int, e
 		return true
 	}
 	return r.RetryPolicy.ShouldRetry(req, start, try, err, resp)
+}
+
+func acceptCompressed(r *http.Request, want string) bool {
+	for encoding := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
+		if strings.TrimSpace(encoding) == want {
+			return true
+		}
+	}
+	return false
 }

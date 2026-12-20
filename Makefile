@@ -5,37 +5,42 @@
 # Format, verify and test Go sources and the agent index.
 
 .DEFAULT_GOAL := help
-.PHONY: custom-gcl fix git-hooks help test verify
+.DELETE_ON_ERROR:
 
-# golangci-lint with the module plugins of .custom-gcl.yml. The binary is not
-# reproducible, so hash its inputs to know when to rebuild it.
-custom-gcl:
-	@version=$$(go list -m -f '{{.Version}}' github.com/golangci/golangci-lint/v2) || exit 1; \
-	want=$$({ cat .custom-gcl.yml; echo "$$version"; go env GOVERSION; } | git hash-object --stdin); \
-	if [ -x custom-gcl ] && [ "$$want" = "$$(cat .custom-gcl.sha 2>/dev/null)" ]; then exit 0; fi; \
-	echo 'Building custom-gcl with the module plugins...'; \
-	go tool golangci-lint custom --version "$$version" && echo "$$want" > .custom-gcl.sha
+GCL := custom-gcl$(if $(filter Windows_NT,$(OS)),.exe)
 
-verify: custom-gcl
+.PHONY: fix git-hooks help test verify
+
+# Build the linter with its plugins.
+$(GCL): .custom-gcl.yml Makefile go.mod
+	@version=$$(go list -m -f '{{.Version}}' github.com/golangci/golangci-lint/v2) && \
+		go tool golangci-lint custom --version "$$version"
+
+# custom-gcl run also checks the gofmt and goimports formatters configured in
+# .golangci.yml.
+verify: $(GCL)
 	@go tool release check
 	@go mod tidy -diff
 	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-	@./custom-gcl run --show-stats=false ./...
-	@go test -run '^$$' ./...
+	@./$(GCL) config verify
+	@./$(GCL) run --show-stats=false ./...
 	@go tool addlicense -ignore pyproject.toml -ignore '.venv/**' -ignore '.ruff_cache/**' -check .
-	@uv run --locked python scripts/lint_binaries.py
-	@uv run --locked python scripts/update_agents_file_index.py --check
 	@uv run --locked ruff check --quiet scripts
 	@uv run --locked ruff format --check --quiet scripts
+	@go tool shfmt -d $$(git ls-files '*.sh' 'scripts/hooks/*')
+	@python3 scripts/lint_binaries.py
+	@python3 scripts/update_agents_file_index.py --check
 
-fix: custom-gcl
-	@# Regroup methods first: golangci-lint cannot apply that fix across files.
+fix: $(GCL)
+	@go mod tidy
+	@# The standalone fixer can move methods across files.
 	@go run github.com/maruel/methodfilecheck/cmd/methodfilecheck@$$(awk '/maruel\/methodfilecheck$$/ {getline; print $$2}' .custom-gcl.yml) -fix ./...
-	@./custom-gcl run --show-stats=false --fix ./...
-	@./custom-gcl fmt
+	@./$(GCL) run --show-stats=false --fix ./...
+	@./$(GCL) fmt
 	@uv run --locked ruff check --quiet --fix scripts
 	@uv run --locked ruff format scripts >/dev/null
-	@uv run --locked python scripts/update_agents_file_index.py
+	@go tool shfmt -w $$(git ls-files '*.sh' 'scripts/hooks/*')
+	@python3 scripts/update_agents_file_index.py
 
 test:
 	@go test -covermode=count -coverprofile coverage.txt -bench=. -benchtime=1x ./...

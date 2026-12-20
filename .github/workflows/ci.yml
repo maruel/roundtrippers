@@ -3,9 +3,10 @@
 # that can be found in the LICENSE file.
 
 # Run Ubuntu checks, coverage and separate CodeQL analysis.
-
-on: [push, pull_request]
-name: Run checks
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   # Portable HTTP middleware and compression checks.
   check:
@@ -57,12 +58,7 @@ jobs:
           fi
 
   codeql:
-    name: "codeql: ${{matrix.os}}"
-    runs-on: "${{matrix.os}}"
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
+    runs-on: ubuntu-latest
     permissions:
       security-events: write
     steps:

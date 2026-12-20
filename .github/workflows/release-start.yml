@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Canonical Go module version (for example v0.4.1)
+        description: Canonical Go module version (for example v1.2.3)
         required: true
         type: string
       commit:
@@ -50,4 +50,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           go tool release
-          publish-module "$VERSION" --commit "$COMMIT" --branch "$RELEASE_BRANCH" --require-ci test.yml
+          publish-module "$VERSION" --commit "$COMMIT" --branch "$RELEASE_BRANCH" --require-ci ci.yml

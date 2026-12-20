@@ -3,7 +3,6 @@
 # that can be found in the LICENSE file.
 
 # Static analysis and formatting rules for the Go code.
-
 version: "2"
 run:
   allow-parallel-runners: true
@@ -83,7 +82,7 @@ linters:
         settings: {}
       idiomcheck:
         type: module
-        description: Owner Go idioms for test helpers, sets, test defers and sleeps, method tests, typed constants and test logs.
+        description: Owner Go idioms for test helpers, sets, test defers and sleeps, method tests, typed constants, test logs and t.Fatal off the test goroutine.
         settings: {}
       methodfilecheck:
         type: module
@@ -91,13 +90,21 @@ linters:
         settings: {}
     exhaustive:
       default-signifies-exhaustive: true
+    funcorder:
+      function: true
     gocritic:
       enabled-tags:
         - diagnostic
         - style
         - performance
-      disabled-checks:
-        - commentedOutCode
+    gosec:
+      excludes:
+        # exec.Command runs no shell, and G204 flags every non-constant argument.
+        # G702 still tracks tainted input into commands.
+        - G204
+    nolintlint:
+      require-explanation: true
+      require-specific: true
     revive:
       rules:
         - name: exported
@@ -115,3 +122,6 @@ formatters:
   enable:
     - gofmt
     - goimports
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
