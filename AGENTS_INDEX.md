@@ -4,7 +4,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 
 - `.custom-gcl.yml`: Build the golangci-lint binary with the shared project linters.
 - `.github/workflows/ci.yml`: Run Ubuntu checks, coverage and separate CodeQL analysis.
-- `.github/workflows/release-start.yml`: Publish the Go module after the reviewed commit passes push CI.
+- `.github/workflows/release-start.yml`: Publish the Go module through the shared maruel/release workflow after push CI.
 - `.golangci.yml`: Static analysis and formatting rules for the Go code.
 - `AGENTS.md`: Working in roundtrippers
 - `Makefile`: Format, verify and test Go sources and the agent index.
